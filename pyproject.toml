@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools==80.9.0", "wheel==0.45.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "graphite-field"
+version = "0.1.0rc1"
+description = "Editable pencil composition and deterministic graphite rendering"
+requires-python = ">=3.12,<3.13"
+dependencies = ["numpy==2.2.6", "Pillow==11.3.0"]
+
+[project.optional-dependencies]
+learn = ["torch==2.8.0"]
+
+[project.scripts]
+graphite = "graphite_field.cli:main"
+
+[tool.setuptools.package-data]
+graphite_field = ["web/*", "prompts.json"]

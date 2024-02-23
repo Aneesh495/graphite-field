@@ -5,13 +5,12 @@ from collections import OrderedDict
 from dataclasses import replace
 import io
 import math
-import re
 import threading
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-from .core import Box, Drawing, LAYERS, Patch, Stroke, atomic_write, finite, require
+from .core import Box, Drawing, LAYERS, Patch, Stroke, finite, require
 from .geometry import reference_marks
 
 TILE = 128
@@ -208,7 +207,7 @@ def redraw(drawing, region: Box, protect, shadow, detail, engine=None):
     if drawing.engine.startswith("learned:"):
         require(engine is not None and engine.identity == drawing.engine,
                 "checkpoint", "Reload the original checkpoint before regenerating marks.")
-    fresh = engine.generate(changed_scene).strokes if engine is not None else reference_marks(changed_scene)
+    fresh = engine.generate(changed_scene).strokes if drawing.engine.startswith("learned:") else reference_marks(changed_scene)
     keep_layers = {"construction", "contour", "grain", "eraser"}
     retained = [mark for mark in drawing.strokes if mark.layer in keep_layers]
     prefix = f"p{len(drawing.patches)}-"

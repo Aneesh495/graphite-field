@@ -1,0 +1,188 @@
+"""Layout prediction and local causal stroke decoding."""
+from __future__ import annotations
+
+import math
+import pickle
+from pathlib import Path
+
+import torch
+from torch import nn
+
+from .core import Drawing, SUBJECTS, Stroke, VIEWS, canonical, digest, require
+from .corpus import DATA_VERSION, manifest
+from .geometry import ordered, project, random_for, reference_marks
+
+FORMAT = 1
+MASK = 24
+COARSE = 6
+BINS = 48
+PAD = BINS
+FIELDS = 14
+WINDOWS = 25
+FEATURES = 19
+WIDTH = 64
+MAX_CHECKPOINT = 12_000_000
+
+
+def scene_features(kind, view, density, softness, shadow, x, y, size, count):
+    phase = math.radians(shadow)
+    f = [float(kind == k) for k in SUBJECTS] + [float(view == v) for v in VIEWS]
+    return [*f, density, softness, math.cos(phase), math.sin(phase), x, y, size, count / 6]
+
+
+class Planner(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.shared = nn.Sequential(nn.Linear(FEATURES, 96), nn.GELU(), nn.Linear(96, 96), nn.GELU())
+        self.mask = nn.Linear(96, MASK * MASK)
+        self.depth_density = nn.Linear(96, 2)
+
+    def forward(self, context):
+        shared = self.shared(context)
+        return self.mask(shared), self.depth_density(shared)
+
+
+class WindowDecoder(nn.Module):
+    def __init__(self, local=True):
+        super().__init__()
+        self.local = local
+        self.token = nn.Embedding(PAD + 1, 12)
+        self.previous = nn.Linear(FIELDS * 12, WIDTH)
+        self.step = nn.Embedding(WINDOWS, WIDTH)
+        self.material = nn.Linear(FEATURES + COARSE * COARSE, WIDTH)
+        self.layer = nn.Embedding(3, WIDTH)
+        basic = nn.TransformerEncoderLayer(WIDTH, 4, 128, dropout=0, activation="gelu",
+                                            batch_first=True, norm_first=True)
+        self.causal = nn.TransformerEncoder(basic, num_layers=2, enable_nested_tensor=False)
+        self.simple = nn.Sequential(nn.Linear(WIDTH, WIDTH), nn.GELU(), nn.Linear(WIDTH, WIDTH))
+        self.head = nn.Linear(WIDTH, FIELDS * BINS)
+        self.end = nn.Linear(WIDTH, 1)
+
+    def forward(self, context, layer, tokens):
+        length = tokens.shape[1]
+        steps = torch.arange(length, device=tokens.device)
+        features = self.previous(self.token(tokens).flatten(-2))
+        features = features + self.step(steps) + self.material(context)[:, None] + self.layer(layer)[:, None]
+        if self.local:
+            earlier = steps[:, None] - steps[None, :]
+            attention = (earlier < 0) | (earlier > 7)
+            state = self.causal(features, mask=attention)
+        else:
+            state = features + self.simple(features)
+        return self.head(state).unflatten(-1, (FIELDS, BINS)), self.end(state).squeeze(-1)
+
+
+def coarse_mask(values):
+    return values.reshape(-1, COARSE, MASK // COARSE, COARSE, MASK // COARSE).mean((2, 4)).flatten(1)
+
+
+def quantize(line, pressure, tilt, width, lift):
+    values = [v for point in line for v in point]
+    return [round(min(1, max(0, v)) * (BINS - 1))
+            for v in (*values, pressure, (tilt + 1) / 2, width / .008, lift)]
+
+
+def infer_batch(decoder, context, layer, cap, random=None):
+    n = len(layer)
+    tokens = torch.full((n, 1, FIELDS), PAD, dtype=torch.long)
+    result = [[] for _ in range(n)]
+    ended = [False for _ in range(n)]
+    for step in range(cap):
+        output, stop = decoder(context, layer, tokens)
+        values = output[:, -1].argmax(dim=-1)
+        for item in range(n):
+            if stop[item, -1].item() > .40 and step >= (7 if layer[item] == 0 else 5):
+                ended[item] = True
+            if not ended[item]:
+                row = values[item].tolist()
+                if random is not None:
+                    # Preserve geometry while varying medium-related tokens only.
+                    for field in (10, 11):
+                        choices = output[item, -1, field].topk(3).indices.tolist()
+                        row[field] = random.choices(choices, [8, 2, 1])[0]
+                result[item].append(row)
+        if all(ended):
+            break
+        tokens = torch.cat((tokens, values[:, None]), dim=1)
+    return result
+
+
+def load_checkpoint(path: Path, expected_data=None):
+    require(path.is_file() and 0 < path.stat().st_size <= MAX_CHECKPOINT,
+            "checkpoint", "Checkpoint is missing or exceeds 12 MiB.")
+    raw = path.read_bytes()
+    try:
+        import io
+        data = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
+        require(isinstance(data, dict) and set(data) == {"meta", "planner", "decoder"},
+                "checkpoint", "Invalid checkpoint schema.")
+        meta = data["meta"]
+        expected = expected_data or digest(canonical(manifest()))
+        require(meta["format"] == FORMAT and meta["data_version"] == DATA_VERSION and
+                meta["dataset"] == expected, "checkpoint_lineage", "Checkpoint corpus or format mismatch.")
+        require(type(meta["local"]) is bool and type(meta["steps"]) is int and meta["steps"] > 0
+                and type(meta["seed"]) is int and isinstance(meta["training_sha256"], str)
+                and len(meta["training_sha256"]) == 64,
+                "checkpoint", "Incomplete training provenance.")
+        planner, decoder = Planner(), WindowDecoder(meta["local"])
+        planner.load_state_dict(data["planner"], strict=True)
+        decoder.load_state_dict(data["decoder"], strict=True)
+        require(all(torch.isfinite(param).all().item() for model in (planner, decoder) for param in model.parameters()),
+                "checkpoint", "Checkpoint contains nonfinite parameters.")
+    except (KeyError, TypeError, RuntimeError, EOFError, ValueError, OSError, IndexError, pickle.UnpicklingError) as exc:
+        from .core import FieldError
+        if isinstance(exc, FieldError):
+            raise
+        raise FieldError("checkpoint", f"Checkpoint could not be loaded ({type(exc).__name__}).") from exc
+    return planner.eval(), decoder.eval(), meta, digest(raw)
+
+
+class LearnedEngine:
+    def __init__(self, checkpoint):
+        torch.set_num_threads(1)
+        self.planner, self.decoder, self.meta, identity = load_checkpoint(Path(checkpoint))
+        self.identity = "learned:" + identity
+
+    @torch.inference_mode()
+    def plan(self, scene):
+        x = torch.tensor([scene_features(s.kind, scene.view, scene.density, scene.softness, scene.shadow,
+                                         s.x, s.y, s.size, len(scene.subjects)) for s in scene.subjects])
+        logits, traits = self.planner(x)
+        return x, logits.sigmoid(), traits.sigmoid()
+
+    @torch.inference_mode()
+    def generate(self, scene):
+        scene.validate()
+        x, masks, traits = self.plan(scene)
+        context = torch.cat((x, coarse_mask(masks)), dim=-1).repeat_interleave(3, dim=0)
+        layers = torch.tensor([0, 1, 2] * len(scene.subjects))
+        rng = random_for(scene.seed, "learned")
+        windows = infer_batch(self.decoder, context, layers, 19, rng)
+        # The compositor still owns construction, cast shadow, grain and smudge.
+        # It never supplies subject contours to a learned render.
+        fixed = reference_marks(scene)
+        marks = [s for s in fixed if s.layer in ("construction", "grain", "smudge")
+                 or s.subject < 0]
+        for slot, subject in enumerate(scene.subjects):
+            for layer, label in enumerate(("contour", "hatch", "crosshatch")):
+                previous = None
+                for index, row in enumerate(windows[slot * 3 + layer]):
+                    vals = [v / (BINS - 1) for v in row]
+                    points = project(subject, list(zip(vals[:10:2], vals[1:10:2])), scene.view)
+                    if label == "contour" and vals[13] < .5 and previous is not None:
+                        points = (previous, *points[1:])
+                    previous = points[-1]
+                    marks.append(Stroke(f"ml-{slot}-{label}-{index}", label, slot, points,
+                                        round(vals[10] * (.75 + .32 * traits[slot, 1].item()), 5),
+                                        2 * vals[11] - 1, max(.0004, vals[12] * .008),
+                                        round(traits[slot, 0].item() * 700) + index * 7))
+        # Cast marks are a declared reference overlay. Their direction is explicit.
+        from .geometry import cast_marks
+        for slot, subject in enumerate(scene.subjects):
+            def put(layer, line, pressure, width, *, absolute, tilt):
+                serial = len(marks)
+                marks.append(Stroke(f"cast-{serial}", layer, slot, tuple(line),
+                                    pressure, tilt, width, 5600 + serial))
+
+            cast_marks(scene, slot, put)
+        return Drawing(scene, ordered(marks), engine=self.identity).validate()

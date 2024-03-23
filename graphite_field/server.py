@@ -75,6 +75,9 @@ def serve(directory, port, engine=None, host="127.0.0.1"):
                 origin = self.headers.get("Origin")
                 if origin is not None:
                     require(origin == f"http://{actual}", "origin", "Cross-origin editor requests are disabled.")
+                if self.path.partition("?")[0] in STATIC or self.path == "/api/config":
+                    operation()
+                    return
                 if not concurrency.acquire(blocking=False):
                     self.error(503, "busy", "Two requests are running. Retry shortly.")
                     return
@@ -121,11 +124,11 @@ def serve(directory, port, engine=None, host="127.0.0.1"):
             if operation == "history":
                 self.respond(canonical(store.lineage(snapshot.identity)))
                 return
-            params = parse_qs(url.query, max_num_fields=10)
+            params = parse_qs(url.query, max_num_fields=10, keep_blank_values=True)
             width = int(params.get("w", ["850"])[0])
             height = int(params.get("h", ["680"])[0])
             frame = int(params["frame"][0]) if "frame" in params else None
-            layers = params["layers"][0].split(",") if "layers" in params else None
+            layers = [part for part in params["layers"][0].split(",") if part] if "layers" in params else None
             if operation == "image":
                 mode = params.get("medium", ["graphite"])[0]
                 image = renderer.render(snapshot.drawing, width, height, mode=mode, layers=layers, frame=frame)

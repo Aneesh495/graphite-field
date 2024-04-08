@@ -16,7 +16,7 @@ from .core import SUBJECTS, VIEWS, atomic_write, canonical, digest, require
 from .corpus import DATA_VERSION, SPLITS, duplicate_targets, manifest, validate_manifest
 from .geometry import mask, outline_windows, resample, shade_windows
 from .net import (FIELDS, FORMAT, PAD, WINDOWS, Planner, WindowDecoder, coarse_mask,
-                  load_checkpoint, quantize, scene_features)
+                  hatch_coordinates, load_checkpoint, quantize, scene_features)
 
 
 def config_samples(split, count, seed, duplicate_set=None):
@@ -47,14 +47,17 @@ def targets(samples):
     inputs = torch.full((len(samples), 3, WINDOWS, FIELDS), PAD, dtype=torch.long)
     tokens = inputs.clone()
     stops = torch.full((len(samples), 3, WINDOWS), -1.0)
-    for item, (_, _, attr, sequences, _) in enumerate(samples):
+    for item, (_, _, _, sequences, shadow) in enumerate(samples):
         for layer, sequence in enumerate(sequences):
             for i, line in enumerate(sequence[:WINDOWS - 1]):
                 center = sum(p[0] for p in line) / len(line)
                 strength = .75 if layer == 0 and i < 7 else .42 + .29 * center
                 width = .0024 if layer == 0 and i < 7 else .0017 + .00016 * layer
                 lift = int(layer > 0 or i == 0 or i >= 7)
-                event = quantize(resample(line, 5), strength, .11 + layer * .13, width, lift)
+                path = resample(line, 5)
+                if layer > 0:
+                    path = hatch_coordinates(path, shadow, layer)
+                event = quantize(path, strength, .11 + layer * .13, width, lift)
                 tokens[item, layer, i] = torch.tensor(event)
                 inputs[item, layer, i + 1] = tokens[item, layer, i]
                 stops[item, layer, i] = 0
@@ -117,6 +120,9 @@ def evaluate(planner, decoder, data, baseline_mask, baseline_tokens):
 def fit(directory, seed, steps, local=True):
     require(type(steps) is int and 10 <= steps <= 3000 and type(seed) is int and 0 <= seed < 2**32,
             "train_config", "Use 10 to 3,000 steps and an unsigned seed.")
+    directory.mkdir(parents=True, exist_ok=True)
+    out = directory / f"{'local' if local else 'simple'}-{seed}.pt"
+    require(not out.exists(), "train_exists", "Use a new run directory or seed to preserve existing weights.")
     torch.set_num_threads(2)
     torch.use_deterministic_algorithms(True)
     torch.manual_seed(seed)
@@ -157,11 +163,8 @@ def fit(directory, seed, steps, local=True):
               "split_counts": {"train": 330, "validation": 54, "test": 80},
               "excluded_cross_split_exact_targets": sorted(duplicates),
               "test": evaluate(planner, decoder, test_data, mean_mask, modes)}
-    directory.mkdir(parents=True, exist_ok=True)
     meta = {"format": FORMAT, "data_version": DATA_VERSION, "dataset": digest(canonical(data_manifest)),
             "training_sha256": training_sha(), "local": local, "steps": steps, "seed": seed}
-    out = directory / f"{'local' if local else 'simple'}-{seed}.pt"
-    require(not out.exists(), "train_exists", "Use a new run directory or seed to preserve existing weights.")
     save_checkpoint(out, {"meta": meta, "planner": planner.state_dict(), "decoder": decoder.state_dict()})
     load_checkpoint(out)
     report["checkpoint"] = out.name

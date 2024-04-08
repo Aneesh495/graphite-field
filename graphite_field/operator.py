@@ -6,6 +6,7 @@ from pathlib import Path
 import time
 
 import numpy as np
+from PIL import Image
 
 from .core import Box, Drawing, FieldError, atomic_write, canonical, change_stroke, digest, parse_prompt, require
 from .geometry import reference_drawing
@@ -99,7 +100,7 @@ def demo(directory, engine=None):
     assets = {
         "original.json": original.encode(), "edited.json": edited.encode(),
         "before.png": encode_image(before), "after.png": encode_image(after),
-        "changed-mask.png": encode_image(__import__("PIL.Image", fromlist=["Image"]).fromarray(delta.astype(np.uint8) * 255)),
+        "changed-mask.png": encode_image(Image.fromarray(delta.astype(np.uint8) * 255)),
         "construction.png": encode_image(renderer.render(original, width, height, layers=["construction"])),
         "print.pdf": export(edited, renderer, "pdf", 2400, 1920),
         "centerlines.svg": svg_lines(edited),

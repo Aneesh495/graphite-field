@@ -61,7 +61,7 @@ def main(argv=None):
     p = command("train", "Fit the layout and stroke models on original synthetic recipes.")
     p.add_argument("-o", "--out", type=Path, required=True)
     p.add_argument("--seed", type=int, default=11)
-    p.add_argument("--steps", type=int, default=620)
+    p.add_argument("--steps", type=int, default=1800)
     p.add_argument("--simple", action="store_true")
 
     p = command("acceptance", "Record render, prompt and synthetic training evidence.", True)

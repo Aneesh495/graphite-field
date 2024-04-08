@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import math
 import pickle
+import statistics
 from pathlib import Path
 
+import numpy as np
 import torch
 from torch import nn
 
@@ -12,10 +14,10 @@ from .core import Drawing, SUBJECTS, Stroke, VIEWS, canonical, digest, require
 from .corpus import DATA_VERSION, manifest
 from .geometry import ordered, project, random_for, reference_marks
 
-FORMAT = 1
+FORMAT = 2
 MASK = 24
 COARSE = 6
-BINS = 48
+BINS = 64
 PAD = BINS
 FIELDS = 14
 WINDOWS = 25
@@ -80,6 +82,36 @@ def quantize(line, pressure, tilt, width, lift):
     values = [v for point in line for v in point]
     return [round(min(1, max(0, v)) * (BINS - 1))
             for v in (*values, pressure, (tilt + 1) / 2, width / .008, lift)]
+
+
+def hatch_basis(shadow, layer):
+    angle = math.radians(shadow + 18 + (layer - 1) * 67)
+    return math.cos(angle), math.sin(angle)
+
+
+def hatch_coordinates(points, shadow, layer):
+    dx, dy = hatch_basis(shadow, layer)
+    scale = math.sqrt(2)
+    return [(0.5 + ((x - .5) * dx + (y - .5) * dy) / scale,
+             0.5 + ((y - .5) * dx - (x - .5) * dy) / scale) for x, y in points]
+
+
+def hatch_segment(values, shadow, layer, mask):
+    """Decode one predicted ruled line and clip it to the learned silhouette."""
+    dx, dy = hatch_basis(shadow, layer)
+    scale = math.sqrt(2)
+    start, end = sorted((values[0], values[8]))
+    offset = statistics.median(values[1:10:2])
+    along = (np.linspace(start, end, 45) - .5) * scale
+    across = (offset - .5) * scale
+    x = .5 + along * dx - across * dy
+    y = .5 + along * dy + across * dx
+    ix = np.clip(np.rint(x * (MASK - 1)).astype(int), 0, MASK - 1)
+    iy = np.clip(np.rint(y * (MASK - 1)).astype(int), 0, MASK - 1)
+    inside = (x >= 0) & (x <= 1) & (y >= 0) & (y <= 1) & (mask[iy, ix] > .46)
+    cuts = np.flatnonzero(np.diff(np.r_[False, inside, False])).reshape(-1, 2)
+    return [((float(x[a]), float(y[a])), (float(x[b - 1]), float(y[b - 1])))
+            for a, b in cuts if b - a >= 4 and end - start >= .022]
 
 
 def infer_batch(decoder, context, layer, cap, random=None):
@@ -168,14 +200,24 @@ class LearnedEngine:
                 previous = None
                 for index, row in enumerate(windows[slot * 3 + layer]):
                     vals = [v / (BINS - 1) for v in row]
-                    points = project(subject, list(zip(vals[:10:2], vals[1:10:2])), scene.view)
-                    if label == "contour" and vals[13] < .5 and previous is not None:
-                        points = (previous, *points[1:])
-                    previous = points[-1]
-                    marks.append(Stroke(f"ml-{slot}-{label}-{index}", label, slot, points,
-                                        round(vals[10] * (.75 + .32 * traits[slot, 1].item()), 5),
-                                        2 * vals[11] - 1, max(.0004, vals[12] * .008),
-                                        round(traits[slot, 0].item() * 700) + index * 7))
+                    if label == "contour":
+                        segment = list(zip(vals[:10:2], vals[1:10:2]))
+                        if vals[13] < .5 and previous is not None:
+                            segment[0] = previous
+                        previous = segment[-1]
+                        segments = [segment]
+                    else:
+                        segments = hatch_segment(vals, scene.shadow, layer, masks[slot].numpy().reshape(MASK, MASK))
+                    for part, segment in enumerate(segments):
+                        points = project(subject, segment, scene.view)
+                        pigment = .75 + .32 * traits[slot, 1].item()
+                        if label != "contour":
+                            facing = sum(x for x, _ in segment) / len(segment)
+                            pigment *= .54 + .32 * facing
+                        marks.append(Stroke(f"ml-{slot}-{label}-{index}-{part}", label, slot, points,
+                                            round(vals[10] * pigment, 5),
+                                            2 * vals[11] - 1, max(.0004, vals[12] * .008),
+                                            round(traits[slot, 0].item() * 700) + index * 7))
         # Cast marks are a declared reference overlay. Their direction is explicit.
         from .geometry import cast_marks
         for slot, subject in enumerate(scene.subjects):

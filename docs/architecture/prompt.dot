@@ -1,0 +1,16 @@
+digraph {
+  graph [rankdir=LR, bgcolor="#fbf8f2", pad=.19, ranksep=.5];
+  node [shape=box, style="rounded,filled", fillcolor="#f1e5d7", color="#956955", fontname="Helvetica"];
+  edge [color="#665348"];
+  n0 [label="Text"];
+  n1 [label="Number and taxonomy"];
+  n2 [label="View and medium"];
+  n3 [label="Named or numeric location"];
+  n4 [label="Validated scene"];
+  n0 -> n1;
+  n0 -> n2;
+  n0 -> n3;
+  n1 -> n4;
+  n2 -> n4;
+  n3 -> n4;
+}

@@ -1,0 +1,17 @@
+digraph {
+  graph [rankdir=LR, bgcolor="#fbf8f2", pad=.19, ranksep=.5];
+  node [shape=box, style="rounded,filled", fillcolor="#f1e5d7", color="#956955", fontname="Helvetica"];
+  edge [color="#665348"];
+  n0 [label="Prior window tokens"];
+  n1 [label="Mask and layer context"];
+  n2 [label="Causal attention band"];
+  n3 [label="Coordinates and attributes"];
+  n4 [label="Lift or stop"];
+  n5 [label="Next local window"];
+  n0 -> n2;
+  n1 -> n2;
+  n2 -> n3;
+  n2 -> n4;
+  n3 -> n5;
+  n5 -> n0;
+}

@@ -1,0 +1,18 @@
+digraph {
+  graph [rankdir=LR, bgcolor="#fbf8f2", pad=.19, ranksep=.5];
+  node [shape=box, style="rounded,filled", fillcolor="#f1e5d7", color="#956955", fontname="Helvetica"];
+  edge [color="#665348"];
+  n0 [label="Source map and digest"];
+  n1 [label="Captured inputs"];
+  n2 [label="Recompute canvas edits"];
+  n3 [label="Re-evaluate weights"];
+  n4 [label="Reproduce prompt output"];
+  n5 [label="Check recorded outcomes"];
+  n0 -> n1;
+  n1 -> n2;
+  n1 -> n3;
+  n1 -> n4;
+  n2 -> n5;
+  n3 -> n5;
+  n4 -> n5;
+}

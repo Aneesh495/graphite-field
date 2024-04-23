@@ -1,0 +1,17 @@
+digraph {
+  graph [rankdir=LR, bgcolor="#fbf8f2", pad=.19, ranksep=.5];
+  node [shape=box, style="rounded,filled", fillcolor="#f1e5d7", color="#956955", fontname="Helvetica"];
+  edge [color="#665348"];
+  n0 [label="Predicted occupancy"];
+  n1 [label="Trace mask boundary"];
+  n2 [label="Guide contour windows"];
+  n3 [label="Decode ruled hatch spans"];
+  n4 [label="Clip hatch to mask"];
+  n5 [label="Editable marks"];
+  n0 -> n1;
+  n1 -> n2;
+  n0 -> n4;
+  n3 -> n4;
+  n2 -> n5;
+  n4 -> n5;
+}

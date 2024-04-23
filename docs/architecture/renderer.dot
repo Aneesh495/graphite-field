@@ -1,0 +1,16 @@
+digraph {
+  graph [rankdir=LR, bgcolor="#fbf8f2", pad=.19, ranksep=.5];
+  node [shape=box, style="rounded,filled", fillcolor="#f1e5d7", color="#956955", fontname="Helvetica"];
+  edge [color="#665348"];
+  n0 [label="Stroke footprints"];
+  n1 [label="Paper tooth"];
+  n2 [label="Pigment deposition"];
+  n3 [label="Smudge and wear"];
+  n4 [label="Linear composite"];
+  n5 [label="sRGB tile"];
+  n0 -> n2;
+  n1 -> n2;
+  n2 -> n3;
+  n3 -> n4;
+  n4 -> n5;
+}

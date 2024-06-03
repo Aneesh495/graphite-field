@@ -15,5 +15,8 @@ learn = ["torch==2.8.0"]
 [project.scripts]
 graphite = "graphite_field.cli:main"
 
+[tool.setuptools]
+packages = ["graphite_field"]
+
 [tool.setuptools.package-data]
 graphite_field = ["web/*", "prompts.json"]

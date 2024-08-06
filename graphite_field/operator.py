@@ -85,6 +85,19 @@ def demo(directory, engine=None):
     delta = np.any(a != b, axis=-1)
     eligible = clip_mask(region, protect, width, height)
     require(delta.any() and not (delta & ~eligible).any(), "demo", "Demo failed its region invariants.")
+    controls = []
+    alpha = None
+    for replicate in range(4):
+        modes = ("graphite", "alpha") if replicate % 2 == 0 else ("alpha", "graphite")
+        for mode in modes:
+            control_renderer = Renderer(max_tiles=0)
+            sample_start = time.monotonic()
+            image = control_renderer.render(original, width, height, mode=mode)
+            elapsed = (time.monotonic() - sample_start) * 1000
+            controls.append({"replicate": replicate, "mode": mode, "ms": round(elapsed, 4),
+                             "rgb_sha256": digest(image.tobytes())})
+            if mode == "alpha":
+                alpha = image
     original_ids = {m.id for m in original.strokes}
     record = {
         "version": 1, "prompt": DEMO_PROMPT, "engine": original.engine,
@@ -96,10 +109,13 @@ def demo(directory, engine=None):
         "base_stroke_ids": sorted(original_ids), "replacement_ids": sorted(
             m.id for m in edited.patches[-1].strokes if m.id not in original_ids),
         "generation_ms": round(generation * 1000, 2), "render_pair_ms": round(render_time * 1000, 2),
+        "same_stroke_alpha_control": {"samples": controls,
+                                      "different_pixels": int(np.any(a != np.asarray(alpha), axis=-1).sum())},
     }
     assets = {
         "original.json": original.encode(), "edited.json": edited.encode(),
         "before.png": encode_image(before), "after.png": encode_image(after),
+        "alpha-control.png": encode_image(alpha),
         "changed-mask.png": encode_image(Image.fromarray(delta.astype(np.uint8) * 255)),
         "construction.png": encode_image(renderer.render(original, width, height, layers=["construction"])),
         "print.pdf": export(edited, renderer, "pdf", 2400, 1920),

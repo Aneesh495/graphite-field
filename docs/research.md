@@ -26,4 +26,6 @@ The release reports mask IoU against a constant training mask, teacher-forced co
 
 Time to the first usable stroke is the time until the generated drawing returns with editable strokes. This implementation returns the drawing as one result. Tonal histogram distance compares the learned and procedural previews at fixed resolution. Cast-shadow angle is measured from explicit geometric cast marks, which are not a learned output. A/B assignment and rating templates ship with the evidence bundle. Give reviewers the appropriate pair images and prompt IDs without the assignment file.
 
+The same-stroke renderer control records four in-process cold-tile measurements per medium, alternating the order. Compare `demo/before.png` and `demo/alpha-control.png` for the medium effect. Both modes use the same dimensions, drawing and original stroke IDs.
+
 The verifier reads the captured inputs again and recomputes acceptance results. It checks the expected source SHA string and installed source map. GitHub's returned tag object and independently checked asset hashes bind the released build to the repository. Tensor library and CPU differences may affect exact free-running replay. Verify on the capture environment if cross-platform replay diverges.

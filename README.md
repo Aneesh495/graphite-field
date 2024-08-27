@@ -4,7 +4,7 @@ Graphite Field is a local text-to-pencil studio. It turns short prompts into lay
 
 ## Install and draw
 
-Use Python 3.12 on macOS or Linux. Download the wheel, checkpoint and `SHA256SUMS` from the [preview release](https://github.com/Aneesh495/graphite-field/releases).
+Use Python 3.12 on macOS or Linux. Download all published assets into one directory from the [preview release](https://github.com/Aneesh495/graphite-field/releases).
 
 ```sh
 shasum -a 256 -c SHA256SUMS

@@ -33,6 +33,28 @@ class ContractTests(unittest.TestCase):
         self.assertEqual((scene.subjects[-1].x, scene.subjects[-1].y), (.71, .36))
         self.assertEqual(scene.view, "front")
 
+    def test_sign_is_editable_and_quoted_words_do_not_create_subjects(self):
+        scene = parse_prompt('one vase right. Sign reads "CUBE 7!". Shadows left.')
+        self.assertEqual([subject.kind for subject in scene.subjects], ["vase"])
+        self.assertEqual(scene.shadow, 180)
+        drawing = reference_drawing(scene)
+        marks = [stroke for stroke in drawing.strokes if stroke.id.startswith("sign-")]
+        self.assertGreater(len(marks), 5)
+        self.assertEqual(Drawing.decode(drawing.to_dict()).strokes, drawing.strokes)
+        self.assertTrue(all(mark.layer == "contour" and mark.subject == -1 for mark in marks))
+        edited = apply_edit(drawing, "stroke", {"mark": marks[0].id, "delete": True})
+        self.assertEqual(len(edited.strokes), len(drawing.strokes) - 1)
+        renderer = Renderer()
+        self.assertNotEqual(renderer.render(drawing, 130, 100).tobytes(),
+                            renderer.render(edited, 130, 100).tobytes())
+
+    def test_sign_parsing_rejects_bad_requests(self):
+        for prompt in ('sphere. Sign reads "OPEN', 'sphere. Sign reads "😀".',
+                       "sphere. Sign reads A. Sign reads B.", "sphere. Sign reads " + "A" * 25):
+            with self.subTest(prompt=prompt), self.assertRaises(FieldError) as error:
+                parse_prompt(prompt)
+            self.assertEqual(error.exception.code, "sign_text")
+
     def test_invalid_prompt_and_nan(self):
         for call in (lambda: parse_prompt("a cat"), lambda: parse_prompt("cube", softness=float("nan")),
                      lambda: parse_prompt("sphere", seed=-1), lambda: parse_prompt("sphere at 0.01,0.5")):

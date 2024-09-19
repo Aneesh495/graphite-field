@@ -25,6 +25,8 @@ LOCATIONS = {
 NUMBER = dict(zip(("one", "two", "three", "four", "five", "six"), range(1, 7)))
 ALIASES = {"circle": "sphere", "ball": "sphere", "box": "cube", "tree": "pine",
            "cabin": "house", "person": "figure", "character": "figure"}
+SIGN_CLAUSE = re.compile(r'\bsign\s+reads\s*:?\s*', re.IGNORECASE | re.ASCII)
+SIGN_TEXT = re.compile(r"[A-Za-z0-9 &'!?.+\-]{1,24}", re.ASCII)
 
 
 class FieldError(ValueError):
@@ -130,10 +132,33 @@ class Scene:
         return self
 
 
+def sign_request(prompt):
+    """Read one explicit sign clause and isolate it from subject parsing."""
+    clauses = list(SIGN_CLAUSE.finditer(prompt))
+    if not clauses:
+        return prompt, None
+    require(len(clauses) == 1, "sign_text", "Use one sign clause per drawing.")
+    clause = clauses[0]
+    tail = prompt[clause.end():]
+    if tail.startswith('"'):
+        quoted = re.match(r'"([^"\n]+)"', tail)
+        require(quoted is not None, "sign_text", "Close the sign text with double quotes.")
+        caption, end = quoted.group(1), quoted.end()
+    else:
+        end = re.search(r"[.,;\n]", tail)
+        end = end.start() if end else len(tail)
+        caption = tail[:end]
+    caption = " ".join(caption.split())
+    require(SIGN_TEXT.fullmatch(caption) is not None, "sign_text",
+            "Use 1 to 24 letters, digits, spaces or supported punctuation in a sign.")
+    return prompt[:clause.start()] + " " + tail[end:], caption.upper()
+
+
 def parse_prompt(prompt: str, **controls) -> Scene:
     require(isinstance(prompt, str) and 0 < len(prompt) <= 1000,
             "prompt", "Enter a prompt of up to 1,000 characters.")
-    words = prompt.lower()
+    composition, _ = sign_request(prompt)
+    words = composition.lower()
     alternatives = "|".join((*SUBJECTS, *ALIASES))
     expression = (
         rf"\b(?:(one|two|three|four|five|six|[1-6])\s+)?"

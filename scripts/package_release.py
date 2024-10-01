@@ -11,7 +11,7 @@ import zipfile
 from graphite_field.core import atomic_write, digest, read_json, require
 from graphite_field.evidence import FIXED_REPORTS, read_evidence
 
-CHART_COLORS = ("#9b412c", "#366b59", "#574687", "#34322e")
+CHART_COLORS = ("#9b412c", "#366b59", "#574687", "#34322e", "#136c93")
 
 
 def learning_curves(training):
@@ -19,7 +19,7 @@ def learning_curves(training):
     reports = [read_json(training / f"{stem}.json") for stem in FIXED_REPORTS]
     longest = max(row["steps"] for row in reports)
     figure = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 440" role="img" '
-              'aria-label="Validation learning curves for four training runs">',
+              'aria-label="Validation learning curves for five training runs">',
               '<rect width="840" height="440" fill="#fffaf3"/>',
               '<g font-family="sans-serif" fill="#292420">',
               '<text x="28" y="37" font-size="23">Held-out synthetic validation</text>']
@@ -49,7 +49,7 @@ def learning_curves(training):
             figure.append(f'<polyline points="{" ".join(points)}" fill="none" stroke="{color}" stroke-width="2.4"/>')
     figure.append('<text x="437" y="394" text-anchor="middle" font-size="12">Optimizer steps</text>')
     for i, (stem, color) in enumerate(zip(FIXED_REPORTS, CHART_COLORS)):
-        x = 72 + i * 184
+        x = 68 + i * 151
         figure += [f'<path d="M{x} 418h24" stroke="{color}" stroke-width="2.4"/>',
                    f'<text x="{x+31}" y="423" font-size="13">{html.escape(stem)}</text>']
     return ("\n".join([*figure, "</g></svg>"]) + "\n").encode()
@@ -76,10 +76,16 @@ def main():
         archive.write(args.evidence / "evidence.json", "evidence.json")
         for relative in report["files"]:
             archive.write(args.evidence / relative, relative)
+    transfer = read_json(args.evidence / "training" / "transfer-11.json")
+    scratch = read_json(args.evidence / "training" / "local-11.json")
     summary = {"source": args.source, "checkpoint": selected, "counts": report["counts"],
                "prompt_summary": report["prompt_summary"],
+               "quickdraw": {"samples": transfer["pretraining"]["samples"],
+                             "pretraining_steps": transfer["pretraining"]["steps"],
+                             "synthetic_steps_per_run": scratch["steps"],
+                             "scratch_test": scratch["test"], "transfer_test": transfer["test"]},
                "hardware": read_json(args.evidence / "performance.json")["hardware"],
-               "status": {"G01": "synthetic canvas acceptance", "G02": "synthetic only",
+               "status": {"G01": "synthetic canvas acceptance", "G02": "bounded transfer and synthetic holdout",
                           "G03": "machine suite, human ratings open", "G04": "operator workflow",
                           "G05": "preview invariants", "stable": "open"}}
     atomic_write(args.out / "verification-summary.json", (json.dumps(summary, indent=2) + "\n").encode())

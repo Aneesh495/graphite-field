@@ -21,17 +21,18 @@ from .core import Box, Drawing, FieldError, LAYERS, atomic_write, canonical, dig
 from .corpus import duplicate_targets, suite, validate_manifest
 from .operator import demo, engine_for, generate
 from .project import Store
+from .quickdraw import load_subset, resources as quickdraw_resources
 from .render import Renderer, redraw
 
-VERSION = 1
-FIXED_REPORTS = ("local-11", "local-23", "local-47", "simple-11")
+VERSION = 2
+FIXED_REPORTS = ("local-11", "local-23", "local-47", "simple-11", "transfer-11")
 BENCHMARK_SIDE = 96
 ALLOWED_FILE = re.compile(r"(?:demo/|training/|blind/)?[a-zA-Z0-9._-]{1,100}")
 
 
 def source_tree():
     root = files("graphite_field")
-    parts = [entry for entry in root.iterdir() if entry.name.endswith((".py", ".json"))]
+    parts = [entry for entry in root.iterdir() if entry.name.endswith((".py", ".json", ".gz"))]
     parts.extend(root.joinpath("web").iterdir())
     return {entry.name: digest(entry.read_bytes()) for entry in sorted(parts, key=lambda p: p.name)}
 
@@ -132,6 +133,31 @@ def image_pair(renderer, candidate, control):
     return tuple(renderer.render(drawing, 144, 115) for drawing in (candidate, control))
 
 
+def lettering_result(drawing, expected, image, renderer):
+    from dataclasses import replace
+    letters = [mark for mark in drawing.strokes if mark.id.startswith("sign-")]
+    if expected is None:
+        require(not letters, "sign_evidence", "A prompt without a sign produced lettering marks.")
+        return None
+    symbols = {}
+    for mark in letters:
+        _, slot, ordinal, _ = mark.id.split("-")
+        symbol = chr(int(ordinal))
+        index = int(slot)
+        require(symbols.setdefault(index, symbol) == symbol and mark.layer == "contour" and
+                mark.subject == -1 and all(.9 <= y <= .97 for _, y in mark.points),
+                "sign_evidence", "Lettering has inconsistent glyph identity or geometry.")
+    expected_symbols = {i: letter for i, letter in enumerate(expected) if letter != " "}
+    require(symbols == expected_symbols, "sign_evidence", "Editable lettering does not spell the frozen caption.")
+    undecorated = replace(drawing, strokes=tuple(mark for mark in drawing.strokes
+                                                if not mark.id.startswith("sign-")))
+    without = np.asarray(renderer.render(undecorated, 144, 115))
+    changed = np.any(without != np.asarray(image), axis=-1)
+    count = int(changed.sum())
+    require(count >= len(expected_symbols), "sign_evidence", "Lettering strokes are not visible in the raster.")
+    return {"expected": expected, "editable_strokes": len(letters), "changed_pixels": count}
+
+
 def prompt_case(row, engine, renderer, blind_directory=None, index=0):
     start = time.monotonic_ns()
     learned = generate(row["prompt"], {"seed": row["seed"]}, engine)
@@ -164,7 +190,8 @@ def prompt_case(row, engine, renderer, blind_directory=None, index=0):
         "explicit_subject_count": len(actual), "casts_direction_absolute_error_deg": cast_error,
         "mean_contour_turn_rad": round(statistics.mean(bends), 6) if bends else None,
         "tonal_histogram_tv": round(hist_distance, 6), "learned_pixels": pixel_hash(first),
-        "reference_pixels": pixel_hash(second), "drawn_text_supported": False if row["drawn_text_probe"] else None,
+        "reference_pixels": pixel_hash(second),
+        "drawn_text": lettering_result(learned, row["drawn_text_expected"], first, renderer),
     }
     return record, elapsed
 
@@ -184,12 +211,14 @@ def hardware():
 def training_evidence(directory, run_path, checkpoint):
     target = directory / "training"
     target.mkdir(exist_ok=True)
-    require(run_path is not None, "runs", "Supply the directory with all four fitted model reports.")
+    require(run_path is not None, "runs", "Supply the directory with all five fitted model reports.")
     for stem in FIXED_REPORTS:
         for ext in ("json", "pt"):
             shutil.copyfile(run_path / f"{stem}.{ext}", target / f"{stem}.{ext}")
     shutil.copyfile(run_path / "corpus.json", target / "corpus.json")
-    matched = [stem for stem in FIXED_REPORTS if digest(checkpoint.read_bytes()) ==
+    for name, data in quickdraw_resources().items():
+        atomic_write(target / name, data)
+    matched = [stem for stem in FIXED_REPORTS if stem.startswith("local") and digest(checkpoint.read_bytes()) ==
                digest((target / f"{stem}.pt").read_bytes())]
     require(len(matched) == 1, "checkpoint_lineage", "Chosen checkpoint is not one of the captured runs.")
     verify_training(target)
@@ -197,11 +226,11 @@ def training_evidence(directory, run_path, checkpoint):
 
 
 def verify_training(training):
-    from .net import load_checkpoint
-    from .net import PAD
-    from .train import config_samples, evaluate, targets, training_sha
+    from .net import PAD, Planner, WindowDecoder, load_checkpoint
+    from .train import config_samples, evaluate, pretrain_decoder, targets, training_sha, weights_digest
     import torch
     torch.set_num_threads(2)
+    torch.use_deterministic_algorithms(True)
     frozen = read_json(training / "corpus.json")
     validate_manifest(frozen)
     duplicates = sorted(duplicate_targets(frozen))
@@ -209,6 +238,11 @@ def verify_training(training):
     unseen = targets(config_samples("test", 80, 301, set(duplicates)))
     baseline_mask = train[1].mean(0) > .5
     baseline_tokens = torch.mode(train[4], dim=0).values.clamp_max(PAD - 1)
+    frozen_quickdraw = quickdraw_resources()
+    require(all((training / name).read_bytes() == data for name, data in frozen_quickdraw.items()),
+            "quickdraw_lineage", "Evidence contains a different Quick, Draw! slice.")
+    attribution, _ = load_subset(frozen_quickdraw)
+    control = read_json(training / "local-11.json")
     hashes = set()
     for stem in FIXED_REPORTS:
         report = read_json(training / f"{stem}.json")
@@ -216,11 +250,31 @@ def verify_training(training):
         schema = {"train": 330, "validation": 54, "test": 80}
         require(meta["training_sha256"] == training_sha() and meta == report["lineage"] and
                 meta["seed"] == report["seed"] == int(stem.split("-")[1]) and
-                meta["local"] == report["local_transformer"] == stem.startswith("local") and
+                meta["local"] == report["local_transformer"] == (not stem.startswith("simple")) and
                 report["split_counts"] == schema and report["test"]["samples"] == 80 and
                 report["excluded_cross_split_exact_targets"] == duplicates and
                 report["checkpoint_sha256"] == identity and report["checkpoint"] == stem + ".pt",
                 "checkpoint_lineage", "Training report and checkpoint lineage differ.")
+        if stem.startswith("transfer"):
+            pretrained = report["pretraining"]
+            steps = pretrained["steps"]
+            require(type(steps) is int and 1 <= steps <= 3000 and
+                    pretrained["dataset_sha256"] == attribution["payload_sha256"] and
+                    pretrained["samples"] == attribution["rows"] and
+                    meta["pretraining"] == {key: value for key, value in pretrained.items() if key != "curves"} and
+                    meta["steps"] == control["steps"] and
+                    report["initial_weights_sha256"] == control["initial_weights_sha256"],
+                    "quickdraw_lineage", "Transfer and scratch runs do not share the declared comparison inputs.")
+            with torch.random.fork_rng(devices=[]):
+                torch.manual_seed(report["seed"])
+                start_planner, start_decoder = Planner(), WindowDecoder()
+                require(weights_digest(start_planner, start_decoder) == report["initial_weights_sha256"],
+                        "quickdraw_lineage", "Scratch and transfer initialization could not be reproduced.")
+                rerun = pretrain_decoder(start_decoder, report["seed"], steps)
+            require(rerun == pretrained, "quickdraw_lineage", "Quick, Draw! pretraining did not reproduce.")
+        else:
+            require("pretraining" not in report and "pretraining" not in meta,
+                    "quickdraw_lineage", "A from-scratch control includes pretraining.")
         metric = evaluate(planner, decoder, unseen, baseline_mask, baseline_tokens)
         require(set(metric) == set(report["test"]) and
                 all(math.isclose(value, report["test"][key], rel_tol=0.0001, abs_tol=0.0001)
@@ -235,7 +289,7 @@ def verify_training(training):
     return len(hashes)
 
 
-def verify_demo(directory, engine=None):
+def verify_demo(directory, engine=None, *, portable=False):
     row = read_json(directory / "demo.json")
     files_expected = {"before.png", "after.png", "alpha-control.png", "construction.png", "original.json", "edited.json",
                       "changed-mask.png", "print.pdf", "centerlines.svg"}
@@ -256,36 +310,47 @@ def verify_demo(directory, engine=None):
     touched = {s.id for s in patch.strokes} - ids
     require(set(row["replacement_ids"]) == touched and set(row["base_stroke_ids"]) == ids,
             "demo_detail", "Wrong original or changed mark IDs.")
+    exact_marks = None
     if engine is not None:
         learned_ids = [s.id for s in before_drawing.strokes if s.layer == "contour" and s.id.startswith("ml-")]
         require(len(learned_ids) >= 21 and any("-ml-" in item for item in touched), "demo_detail",
                 "Learned marks are absent from the actual drawing or redraw.")
         regenerated = generate(before_drawing.scene.prompt, {"seed": before_drawing.scene.seed}, engine)
-        require(regenerated.identity == before_drawing.identity,
-                "demo_detail", "Checkpoint does not reproduce the recorded mark data.")
-        require(redraw(regenerated, patch.region, patch.protect, patch.shadow, patch.detail, engine).identity ==
-                after_drawing.identity, "demo_detail", "Checkpoint does not reproduce the recorded patch marks.")
+        reapplied = redraw(regenerated, patch.region, patch.protect, patch.shadow, patch.detail, engine)
+        exact_marks = {"original": regenerated.identity == before_drawing.identity,
+                       "edited": reapplied.identity == after_drawing.identity}
+        if not portable:
+            require(exact_marks["original"], "demo_detail", "Checkpoint does not reproduce the recorded mark data.")
+            require(exact_marks["edited"], "demo_detail", "Checkpoint does not reproduce the recorded patch marks.")
     w, h = row["width"], row["height"]
     require((w, h) == (960, 768), "demo_size", "Unexpected demo render resolution.")
     renderer = Renderer(0)
-    images = [np.asarray(renderer.render(drawing, w, h)) for drawing in (before_drawing, after_drawing)]
-    for name, image in zip(("before.png", "after.png"), images):
-        with Image.open(directory / name) as stored:
-            require(np.array_equal(np.asarray(stored), image), "demo_pixels", "Raster does not reproduce saved strokes.")
-    alpha = np.asarray(renderer.render(before_drawing, w, h, mode="alpha"))
-    with Image.open(directory / "alpha-control.png") as asset:
-        require(np.array_equal(np.asarray(asset), alpha), "demo_alpha", "Alpha raster does not reproduce.")
+    images = {}
+    actual = {}
+    drift = {}
+    for name, drawing, mode in (("before", before_drawing, "graphite"),
+                                ("after", after_drawing, "graphite"),
+                                ("alpha-control", before_drawing, "alpha")):
+        actual[name] = np.asarray(renderer.render(drawing, w, h, mode=mode))
+        with Image.open(directory / (name + ".png")) as stored:
+            require(stored.size == (w, h) and stored.mode == "RGB",
+                    "demo_pixels", "Demo raster has an unexpected size or channel format.")
+            images[name] = np.asarray(stored)
+        drift[name] = int(np.any(actual[name] != images[name], axis=-1).sum())
+        if not portable:
+            require(drift[name] == 0, "demo_pixels", f"{name} raster does not reproduce saved strokes.")
+    original, edited, alpha = (images[name] for name in ("before", "after", "alpha-control"))
     control = row["same_stroke_alpha_control"]
     expected_samples = [(i, mode) for i in range(4) for mode in
                         (("graphite", "alpha") if i % 2 == 0 else ("alpha", "graphite"))]
     samples = control["samples"]
-    mode_hashes = {"graphite": pixel_hash(images[0]), "alpha": pixel_hash(alpha)}
+    mode_hashes = {"graphite": pixel_hash(original), "alpha": pixel_hash(alpha)}
     require([(s["replicate"], s["mode"]) for s in samples] == expected_samples and
             all(s["rgb_sha256"] == mode_hashes[s["mode"]] and math.isfinite(s["ms"]) and s["ms"] > 0
                 for s in samples) and
-            control["different_pixels"] == int(np.any(images[0] != alpha, axis=-1).sum()) > 0,
+            control["different_pixels"] == int(np.any(original != alpha, axis=-1).sum()) > 0,
             "demo_alpha", "The same-stroke alpha comparison did not reproduce.")
-    delta = np.any(images[0] != images[1], axis=-1)
+    delta = np.any(original != edited, axis=-1)
     outside = outside_mask(patch.region, patch.protect, w, h)
     require((delta & outside).sum() == row["outside_changed_pixels"] == 0 and
             delta.sum() == row["changed_pixels"] > 0 and (~outside).sum() == row["eligible_pixels"],
@@ -295,6 +360,13 @@ def verify_demo(directory, engine=None):
     page = (directory / "print.pdf").read_bytes()
     require(page.startswith(b"%PDF") and re.search(rb"/MediaBox\s*\[\s*0\s+0\s+576(?:\.0)?\s+460\.8\s*\]", page),
             "demo_print", "PDF page dimensions do not match the 300 DPI export.")
+    if portable:
+        local_delta = np.any(actual["before"] != actual["after"], axis=-1)
+        require(local_delta.any() and not (local_delta & outside).any(), "demo_collision",
+                "Local rendering violated the protected region.")
+        return {"captured_changed_pixels": int(delta.sum()), "local_changed_pixels": int(local_delta.sum()),
+                "local_changed_pixels_outside_region": 0, "raster_drift_pixels": drift,
+                "checkpoint_exact_marks": exact_marks}
     return int(delta.sum())
 
 
@@ -308,7 +380,7 @@ def aggregate(records, timings):
     shadows = [r["casts_direction_absolute_error_deg"] for r in records
                if r["casts_direction_absolute_error_deg"] is not None]
     return {"prompts": len(records), "slot_adherence_count": sum(r["slot_adherence"] for r in records),
-            "unsupported_text_probes": sum(r["drawn_text_supported"] is False for r in records),
+            "verified_text_probes": sum(r["drawn_text"] is not None for r in records),
             "mean_cast_direction_error_deg": round(statistics.mean(shadows), 5) if shadows else None,
             "mean_tonal_histogram_tv": round(statistics.mean(r["tonal_histogram_tv"] for r in records), 6),
             "time_to_first_usable_stroke_ms_median": round(statistics.median(round(t, 4) for t in timings), 4)}
@@ -372,6 +444,16 @@ def read_evidence(directory, source):
     require(report["selected"] in FIXED_REPORTS and report["selected"].startswith("local"),
             "checkpoint_lineage", "Invalid selected model run.")
     return report
+
+
+def verify_portable_demo(directory, source):
+    report = read_evidence(directory, source)
+    engine = engine_for(directory / "training" / f"{report['selected']}.pt")
+    demo_proof = verify_demo(directory / "demo", engine, portable=True)
+    require(demo_proof["captured_changed_pixels"] == report["counts"]["demo_changed_pixels"],
+            "counters", "Demo pixel count differs from the evidence summary.")
+    return {"portable_demo_verified": True, "source": source, "files_checked": len(report["files"]),
+            **demo_proof}
 
 
 def verify(directory, source):

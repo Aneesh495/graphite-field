@@ -15,7 +15,7 @@ from torch.nn import functional as F
 from .core import SUBJECTS, VIEWS, atomic_write, canonical, digest, require
 from .corpus import DATA_VERSION, SPLITS, duplicate_targets, manifest, validate_manifest
 from .geometry import mask, outline_windows, resample, shade_windows
-from .net import (FIELDS, FORMAT, PAD, WINDOWS, Planner, WindowDecoder, coarse_mask,
+from .net import (COARSE, FEATURES, FIELDS, FORMAT, PAD, WINDOWS, Planner, WindowDecoder, coarse_mask,
                   hatch_coordinates, load_checkpoint, quantize, scene_features)
 
 
@@ -74,7 +74,52 @@ def masked_loss(logits, end, tokens, stops):
 
 def training_sha():
     return digest(b"".join(Path(__file__).with_name(name).read_bytes()
-                           for name in ("core.py", "geometry.py", "corpus.py", "net.py", "train.py")))
+                           for name in ("core.py", "geometry.py", "lettering.py", "corpus.py",
+                                        "net.py", "quickdraw.py", "train.py")))
+
+
+def weights_digest(*models):
+    return digest(b"".join(p.detach().numpy().tobytes() for model in models for p in model.parameters()))
+
+
+def pretrain_decoder(decoder, seed, steps):
+    from .quickdraw import load_subset, windows
+
+    attribution, rows = load_subset()
+    inputs = torch.full((len(rows), WINDOWS, FIELDS), PAD, dtype=torch.long)
+    tokens = inputs.clone()
+    ends = torch.full((len(rows), WINDOWS), -1.0)
+    for index, row in enumerate(rows):
+        paths = windows(row["strokes"], WINDOWS - 1)
+        for offset, (line, lift) in enumerate(paths):
+            mark = torch.tensor(quantize(line, .5, 0, .002, lift))
+            inputs[index, offset + 1] = mark
+            tokens[index, offset] = mark
+            tokens[index, offset, 10:13] = PAD
+            ends[index, offset] = 0
+        ends[index, len(paths)] = 1
+    random_seed = seed ^ 0x5134
+    random = torch.Generator().manual_seed(random_seed)
+    optimizer = torch.optim.AdamW(decoder.parameters(), lr=.0016, weight_decay=.003)
+    initial = weights_digest(decoder)
+    curve = []
+    # Category, pressure, tilt and graphite width are absent from supervision.
+    # Previous tokens carry neutral material placeholders.
+    context = torch.zeros((24, FEATURES + COARSE * COARSE))
+    contour = torch.zeros(24, dtype=torch.long)
+    for step in range(1, steps + 1):
+        index = torch.randint(len(rows), (24,), generator=random)
+        logits, stop = decoder(context, contour, inputs[index])
+        loss = masked_loss(logits, stop, tokens[index], ends[index])
+        optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        nn.utils.clip_grad_norm_(decoder.parameters(), 2.0)
+        optimizer.step()
+        if step in (1, steps) or step % max(1, steps // 4) == 0:
+            curve.append({"step": step, "training_loss": float(loss.detach())})
+    return {"dataset_sha256": attribution["payload_sha256"], "samples": len(rows),
+            "seed": random_seed, "steps": steps, "curves": curve, "initial_sha256": initial,
+            "transferred_sha256": weights_digest(decoder)}
 
 
 def save_checkpoint(path, content):
@@ -117,11 +162,14 @@ def evaluate(planner, decoder, data, baseline_mask, baseline_tokens):
                 "samples": len(x), "coordinate_tokens": int(active.sum())}
 
 
-def fit(directory, seed, steps, local=True):
+def fit(directory, seed, steps, local=True, pretrain_steps=0):
     require(type(steps) is int and 10 <= steps <= 3000 and type(seed) is int and 0 <= seed < 2**32,
             "train_config", "Use 10 to 3,000 steps and an unsigned seed.")
     directory.mkdir(parents=True, exist_ok=True)
-    out = directory / f"{'local' if local else 'simple'}-{seed}.pt"
+    require(type(pretrain_steps) is int and 0 <= pretrain_steps <= 3000 and (local or pretrain_steps == 0),
+            "train_config", "Use up to 3,000 pretraining steps with the local decoder.")
+    stem = "transfer" if pretrain_steps else ("local" if local else "simple")
+    out = directory / f"{stem}-{seed}.pt"
     require(not out.exists(), "train_exists", "Use a new run directory or seed to preserve existing weights.")
     torch.set_num_threads(2)
     torch.use_deterministic_algorithms(True)
@@ -137,7 +185,8 @@ def fit(directory, seed, steps, local=True):
     modes = torch.mode(tokens, dim=0).values.clamp_max(PAD - 1)
     planner = Planner()
     decoder = WindowDecoder(local)
-    initial = digest(b"".join(p.detach().numpy().tobytes() for m in (planner, decoder) for p in m.parameters()))
+    initial = weights_digest(planner, decoder)
+    pretrain = pretrain_decoder(decoder, seed, pretrain_steps) if pretrain_steps else None
     optimizer = torch.optim.AdamW((*planner.parameters(), *decoder.parameters()), lr=.0021, weight_decay=.003)
     curves = []
     start = time.monotonic()
@@ -165,6 +214,9 @@ def fit(directory, seed, steps, local=True):
               "test": evaluate(planner, decoder, test_data, mean_mask, modes)}
     meta = {"format": FORMAT, "data_version": DATA_VERSION, "dataset": digest(canonical(data_manifest)),
             "training_sha256": training_sha(), "local": local, "steps": steps, "seed": seed}
+    if pretrain:
+        report["pretraining"] = pretrain
+        meta["pretraining"] = {key: value for key, value in pretrain.items() if key != "curves"}
     save_checkpoint(out, {"meta": meta, "planner": planner.state_dict(), "decoder": decoder.state_dict()})
     load_checkpoint(out)
     report["checkpoint"] = out.name

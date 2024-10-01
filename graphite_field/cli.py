@@ -63,6 +63,7 @@ def main(argv=None):
     p.add_argument("--seed", type=int, default=11)
     p.add_argument("--steps", type=int, default=1800)
     p.add_argument("--simple", action="store_true")
+    p.add_argument("--pretrain-steps", type=int, default=0, help="Quick, Draw! decoder warm-start updates.")
 
     p = command("acceptance", "Record render, prompt and synthetic training evidence.", True)
     p.add_argument("-o", "--out", type=Path, required=True)
@@ -72,6 +73,8 @@ def main(argv=None):
     p = command("verify", "Recompute evidence from its captured inputs.")
     p.add_argument("evidence", type=Path)
     p.add_argument("--source", required=True)
+    p.add_argument("--portable-demo", action="store_true",
+                   help="Check asset hashes and demo invariants while reporting cross-platform raster drift.")
 
     args = parser.parse_args(argv)
     try:
@@ -94,13 +97,14 @@ def main(argv=None):
             serve(args.store, args.port, engine_for(args.checkpoint))
         elif args.command == "train":
             from .train import fit
-            output(fit(args.out, args.seed, args.steps, not args.simple))
+            output(fit(args.out, args.seed, args.steps, not args.simple, args.pretrain_steps))
         elif args.command == "acceptance":
             from .evidence import capture
             output(capture(args.out, args.source, args.checkpoint, args.runs))
         elif args.command == "verify":
-            from .evidence import verify
-            output(verify(args.evidence, args.source))
+            from .evidence import verify, verify_portable_demo
+            verifier = verify_portable_demo if args.portable_demo else verify
+            output(verifier(args.evidence, args.source))
     except KeyboardInterrupt:
         return 130
     except (FieldError, OSError, TypeError, KeyError, ValueError) as exc:

@@ -34,6 +34,26 @@ class EvidenceTests(unittest.TestCase):
     def test_independent_demo(self):
         self.assertEqual(verify_demo(self.there), self.report["changed_pixels"])
 
+    def test_portable_demo_checks_pinned_pixels_and_exposes_drift(self):
+        report = verify_demo(self.there, portable=True)
+        self.assertEqual(report["captured_changed_pixels"], self.report["changed_pixels"])
+        self.assertEqual(report["local_changed_pixels_outside_region"], 0)
+        self.assertEqual(report["raster_drift_pixels"], {"before": 0, "after": 0, "alpha-control": 0})
+
+    def test_attributed_quickdraw_input_rejects_rehashed_duplicates(self):
+        import gzip
+        from graphite_field.quickdraw import DATA, MANIFEST, load_subset, resources
+        manifest, rows = load_subset()
+        self.assertEqual(manifest["license"], "CC-BY-4.0")
+        self.assertEqual(len(rows), 512)
+        self.assertEqual(len(manifest["per_category"]), 8)
+        rows[1] = deepcopy(rows[0])
+        payload = canonical(rows)
+        wrong = resources() | {DATA: gzip.compress(payload),
+                               MANIFEST: canonical(manifest | {"payload_sha256": digest(payload)})}
+        with self.assertRaisesRegex(FieldError, "duplicated"):
+            load_subset(wrong)
+
     def test_leak_with_recomputed_manifest_digest(self):
         forged = manifest()
         forged["rows"][-1]["author_group"] = forged["rows"][0]["author_group"]

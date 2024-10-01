@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "graphite-field"
-version = "0.1.0rc1"
+version = "0.1.0rc2"
 description = "Editable pencil composition and deterministic graphite rendering"
 requires-python = ">=3.12,<3.13"
 dependencies = ["numpy==2.2.6", "Pillow==11.3.0"]
@@ -19,4 +19,4 @@ graphite = "graphite_field.cli:main"
 include = ["graphite_field*"]
 
 [tool.setuptools.package-data]
-graphite_field = ["web/*", "prompts.json"]
+graphite_field = ["web/*", "prompts.json", "quickdraw-manifest.json", "quickdraw-strokes.json.gz"]

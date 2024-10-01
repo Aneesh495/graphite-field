@@ -26,3 +26,5 @@ graphite verify evidence --source "$(python -c 'import json; print(json.load(ope
 ```
 
 The complete verification requires the release's installed wheel and PyTorch. Inspect `demo/demo.json`, `performance.json`, `training/*.json` and `prompt-results.json` for the observed results. The hosted verification log is linked from the release.
+
+For a different CPU or operating system, run the same command with `--portable-demo`. This checks the packaged hashes and recomputes the moonlit edit's protection and print invariants. The result reports raster drift and exact-mark equality. Use the strict command on the capture platform for the full training and prompt replay.

@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import fcntl
+import os
 import re
 
 from .core import Drawing, atomic_write, canonical, digest, read_json, require
 
 LIMIT = 12_000_000
+STORE_LIMIT = 384_000_000
 
 
 @dataclass(frozen=True)
@@ -54,10 +57,17 @@ class Store:
         payload = snap.encode()
         require(len(payload) <= LIMIT, "size", "Snapshot is too large.")
         path = self._path(snap.identity)
-        if not path.exists():
-            atomic_write(path, payload)
-        else:
-            self.get(snap.identity)
+        with (self.directory / ".write-lock").open("a+b") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if not path.exists():
+                with os.scandir(self.directory) as entries:
+                    usage = sum(item.stat().st_size for item in entries
+                                if item.name.endswith(".json") and item.is_file(follow_symlinks=False))
+                require(usage + len(payload) <= STORE_LIMIT, "store_limit",
+                        "Local sketch history is full. Start a new store or export earlier drawings.")
+                atomic_write(path, payload)
+            else:
+                self.get(snap.identity)
         return snap
 
     def lineage(self, identity):

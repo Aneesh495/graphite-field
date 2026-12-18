@@ -12,7 +12,7 @@ from torch import nn
 
 from .core import Drawing, SUBJECTS, Stroke, VIEWS, canonical, digest, require
 from .corpus import DATA_VERSION, manifest
-from .geometry import ordered, project, random_for, reference_marks
+from .geometry import ordered, project, random_for, reference_marks, resample, unit
 
 FORMAT = 2
 MASK = 24
@@ -114,6 +114,75 @@ def hatch_segment(values, shadow, layer, mask):
             for a, b in cuts if b - a >= 4 and end - start >= .022]
 
 
+def silhouette_boundary(mask):
+    """Trace the outer directed pixel edges of a predicted occupancy mask."""
+    inside = mask > .53
+    adjacency = {}
+    for y, x in zip(*np.nonzero(inside)):
+        for (adjacent_x, adjacent_y), a, b in (
+            ((x, y - 1), (x, y), (x + 1, y)),
+            ((x + 1, y), (x + 1, y), (x + 1, y + 1)),
+            ((x, y + 1), (x + 1, y + 1), (x, y + 1)),
+            ((x - 1, y), (x, y + 1), (x, y)),
+        ):
+            if not (0 <= adjacent_x < MASK and 0 <= adjacent_y < MASK and inside[adjacent_y, adjacent_x]):
+                adjacency.setdefault(a, []).append(b)
+    contours = []
+    while adjacency:
+        start = min(adjacency)
+        point = start
+        polygon = [start]
+        while point in adjacency:
+            options = adjacency[point]
+            target = options.pop(0)
+            if not options:
+                del adjacency[point]
+            polygon.append(target)
+            point = target
+            if point == start:
+                contours.append(polygon[:-1])
+                break
+    if not contours:
+        return []
+    polygon = max(contours, key=len)
+    # Relax the stair steps without moving the recognizable corners far from
+    # the occupied mask. Average over neighboring pixel edges in contour order.
+    averaged = []
+    for index, vertex in enumerate(polygon):
+        a, b = polygon[index - 1], polygon[(index + 1) % len(polygon)]
+        averaged.append(tuple(unit((a[j] + 2 * vertex[j] + b[j]) / (4 * MASK)) for j in range(2)))
+    return averaged
+
+
+def guide_contour(rows, mask):
+    boundary = silhouette_boundary(mask)
+    if not boundary or len(rows) < 7:
+        return None
+    first = tuple(v / (BINS - 1) for v in rows[0][:2])
+    start = min(range(len(boundary)), key=lambda i: math.dist(first, boundary[i]))
+    rotated = boundary[start:] + boundary[:start]
+    guides = resample([*rotated, rotated[0]], 29)
+    reverse = list(reversed(guides))
+    decoded = [[tuple(v / (BINS - 1) for v in row[i:i + 2]) for i in range(0, 10, 2)]
+               for row in rows[:7]]
+    def mismatch(path):
+        return sum(math.dist(path[window * 4 + point], pair)
+                   for window, sequence in enumerate(decoded) for point, pair in enumerate(sequence))
+    anchors = min((guides, reverse), key=mismatch)
+    result = []
+    for window, points in enumerate(decoded):
+        sequence = []
+        for index, (raw_x, raw_y) in enumerate(points):
+            x, y = anchors[window * 4 + index]
+            if index in (0, 4):
+                sequence.append((x, y))
+            else:
+                sequence.append((unit(x + max(-.021, min(.021, (raw_x - x) * .12))),
+                                 unit(y + max(-.021, min(.021, (raw_y - y) * .12)))))
+        result.append(sequence)
+    return result
+
+
 def infer_batch(decoder, context, layer, cap, random=None):
     n = len(layer)
     tokens = torch.full((n, 1, FIELDS), PAD, dtype=torch.long)
@@ -198,16 +267,26 @@ class LearnedEngine:
         for slot, subject in enumerate(scene.subjects):
             for layer, label in enumerate(("contour", "hatch", "crosshatch")):
                 previous = None
-                for index, row in enumerate(windows[slot * 3 + layer]):
+                rows = windows[slot * 3 + layer]
+                occupancy = masks[slot].numpy().reshape(MASK, MASK)
+                guides = guide_contour(rows, occupancy) if label == "contour" else None
+                for index, row in enumerate(rows):
                     vals = [v / (BINS - 1) for v in row]
                     if label == "contour":
                         segment = list(zip(vals[:10:2], vals[1:10:2]))
-                        if vals[13] < .5 and previous is not None:
+                        if guides is not None and index < len(guides):
+                            segment = guides[index]
+                        elif index >= 7:
+                            gap = math.dist(segment[0], segment[-1])
+                            length = sum(math.dist(a, b) for a, b in zip(segment, segment[1:]))
+                            if length > max(.28, gap * 1.9):
+                                continue
+                        elif vals[13] < .5 and previous is not None:
                             segment[0] = previous
                         previous = segment[-1]
                         segments = [segment]
                     else:
-                        segments = hatch_segment(vals, scene.shadow, layer, masks[slot].numpy().reshape(MASK, MASK))
+                        segments = hatch_segment(vals, scene.shadow, layer, occupancy)
                     for part, segment in enumerate(segments):
                         points = project(subject, segment, scene.view)
                         pigment = .75 + .32 * traits[slot, 1].item()

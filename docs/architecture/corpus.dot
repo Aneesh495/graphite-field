@@ -1,0 +1,18 @@
+digraph {
+  graph [rankdir=LR, bgcolor="#fbf8f2", pad=.19, ranksep=.5];
+  node [shape=box, style="rounded,filled", fillcolor="#f1e5d7", color="#956955", fontname="Helvetica"];
+  edge [color="#665348"];
+  n0 [label="Grouped source recipes"];
+  n1 [label="Train groups"];
+  n2 [label="Validation groups"];
+  n3 [label="Test groups"];
+  n4 [label="Target digests"];
+  n5 [label="Duplicate exclusion"];
+  n0 -> n1;
+  n0 -> n2;
+  n0 -> n3;
+  n0 -> n4;
+  n4 -> n5;
+  n5 -> n2;
+  n5 -> n3;
+}

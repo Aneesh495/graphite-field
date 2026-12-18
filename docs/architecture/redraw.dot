@@ -1,0 +1,16 @@
+digraph {
+  graph [rankdir=LR, bgcolor="#fbf8f2", pad=.19, ranksep=.5];
+  node [shape=box, style="rounded,filled", fillcolor="#f1e5d7", color="#956955", fontname="Helvetica"];
+  edge [color="#665348"];
+  n0 [label="Original tiles"];
+  n1 [label="New shadow marks"];
+  n2 [label="Candidate tiles"];
+  n3 [label="Region mask"];
+  n4 [label="Keep-out mask"];
+  n5 [label="Copy eligible pixels"];
+  n1 -> n2;
+  n0 -> n5;
+  n2 -> n5;
+  n3 -> n5;
+  n4 -> n5;
+}

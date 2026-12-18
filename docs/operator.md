@@ -17,7 +17,7 @@ If the browser returns a busy message, let the earlier export finish and retry. 
 ## Verify a release
 
 ```sh
-gh release download v0.1.0-preview.1 --repo Aneesh495/graphite-field --dir preview
+gh release download v0.1.0-preview.2 --repo Aneesh495/graphite-field --dir preview
 cd preview
 shasum -a 256 -c SHA256SUMS
 python -m zipfile -e graphite-field-evidence.zip evidence

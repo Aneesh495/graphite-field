@@ -82,6 +82,28 @@ class EvidenceTests(unittest.TestCase):
         finally:
             save_report(self.there / "demo.json", self.report)
 
+    def test_procedural_marks_claimed_as_learned(self):
+        import json
+        from types import SimpleNamespace
+        paths = [self.there / name for name in ("original.json", "edited.json")]
+        untouched = [path.read_bytes() for path in paths]
+        fake_engine = "learned:" + "a" * 64
+        report = deepcopy(self.report)
+        report["engine"] = fake_engine
+        try:
+            for path, original in zip(paths, untouched):
+                altered = canonical(json.loads(original) | {"engine": fake_engine})
+                path.write_bytes(altered)
+                report[path.stem + "_drawing"] = digest(altered)
+                report["sha256"][path.name] = digest(altered)
+            save_report(self.there / "demo.json", report)
+            with self.assertRaisesRegex(FieldError, "Learned marks are absent"):
+                verify_demo(self.there, SimpleNamespace(identity=fake_engine))
+        finally:
+            for path, original in zip(paths, untouched):
+                path.write_bytes(original)
+            save_report(self.there / "demo.json", self.report)
+
     def test_forged_checkpoint_lineage(self):
         try:
             import torch

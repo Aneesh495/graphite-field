@@ -8,6 +8,7 @@ from random import Random
 from PIL import Image, ImageDraw
 
 from .core import Drawing, LAYERS, Stroke, canonical, digest
+from .lettering import lettering
 
 
 @dataclass(frozen=True)
@@ -192,6 +193,7 @@ def reference_marks(scene, *, include_cast=True):
                 add("smudge", ((.63, y), (.72, y)), .20, .011, tilt=.55)
     if scene.atmosphere == "moon":
         marks.extend(atmosphere_marks(scene))
+    marks.extend(lettering(scene))
     return ordered(marks)
 
 

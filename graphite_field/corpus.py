@@ -103,6 +103,7 @@ def make_suite():
             seen.add(prompt)
             scene_seed = (5, 6)[i % 2] + 7 * (700 + len(rows))
             rows.append({"id": f"{family}-{i:02d}", "prompt": prompt, "seed": scene_seed,
-                         "family": family, "drawn_text_probe": text, "subjects": subjects,
+                         "family": family, "drawn_text_probe": text, "drawn_text_expected": "FIELD" if text else None,
+                         "subjects": subjects,
                          "positions": positions, "shadow": SHADOWS[shadow[i % 8]]})
     return {"version": SUITE_VERSION, "canonical_generator_seed": 281991, "rows": rows}

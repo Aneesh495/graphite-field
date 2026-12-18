@@ -1,0 +1,97 @@
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from graphite_field.core import FieldError, canonical, digest
+from graphite_field.corpus import duplicate_targets, make_suite, manifest, suite, validate_manifest
+from graphite_field.evidence import save_report, verify_demo
+from graphite_field.operator import demo
+
+
+class EvidenceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.workspace = TemporaryDirectory()
+        cls.there = Path(cls.workspace.name)
+        cls.report = demo(cls.there)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.workspace.cleanup()
+
+    def test_frozen_suite(self):
+        rows = suite()["rows"]
+        self.assertEqual(suite(), make_suite())
+        self.assertEqual(len(rows), 320)
+        self.assertEqual(len({row["prompt"] for row in rows}), 320)
+        self.assertEqual(sum(row["drawn_text_probe"] for row in rows), 32)
+
+    def test_manifest_split(self):
+        self.assertEqual(len(manifest()["rows"]), 168)
+        self.assertEqual(len(duplicate_targets(manifest())), 2)
+
+    def test_independent_demo(self):
+        self.assertEqual(verify_demo(self.there), self.report["changed_pixels"])
+
+    def test_leak_with_recomputed_manifest_digest(self):
+        forged = manifest()
+        forged["rows"][-1]["author_group"] = forged["rows"][0]["author_group"]
+        self.assertNotEqual(digest(canonical(forged)), digest(canonical(manifest())))
+        with self.assertRaisesRegex(FieldError, "multiple splits"):
+            validate_manifest(forged)
+
+    def test_out_of_range_pressure_with_recomputed_hash(self):
+        data = self.there / "original.json"
+        valid = data.read_bytes()
+        try:
+            import json
+            content = json.loads(valid)
+            content["strokes"][0]["pressure"] = 1.11
+            invalid = canonical(content)
+            data.write_bytes(invalid)
+            report = deepcopy(self.report)
+            report["sha256"]["original.json"] = digest(invalid)
+            report["original_drawing"] = digest(invalid)
+            save_report(self.there / "demo.json", report)
+            with self.assertRaisesRegex(FieldError, "pressure"):
+                verify_demo(self.there)
+        finally:
+            data.write_bytes(valid)
+            save_report(self.there / "demo.json", self.report)
+
+    def test_pixel_counter_with_recomputed_report_digest(self):
+        report = deepcopy(self.report)
+        report["changed_pixels"] += 1
+        try:
+            save_report(self.there / "demo.json", report)
+            self.assertNotEqual(digest(canonical(report)), digest(canonical(self.report)))
+            with self.assertRaisesRegex(FieldError, "counters"):
+                verify_demo(self.there)
+        finally:
+            save_report(self.there / "demo.json", self.report)
+
+    def test_replacement_stroke_claim_with_recomputed_hash(self):
+        report = deepcopy(self.report)
+        report["replacement_ids"][0] = "invented-detail-stroke"
+        try:
+            save_report(self.there / "demo.json", report)
+            self.assertNotEqual(digest(canonical(report)), digest(canonical(self.report)))
+            with self.assertRaisesRegex(FieldError, "mark IDs"):
+                verify_demo(self.there)
+        finally:
+            save_report(self.there / "demo.json", self.report)
+
+    def test_forged_checkpoint_lineage(self):
+        try:
+            import torch
+            from graphite_field.net import Planner, WindowDecoder, load_checkpoint
+        except ModuleNotFoundError:
+            self.skipTest("PyTorch optional extra")
+        with TemporaryDirectory() as location:
+            path = Path(location) / "forged.pt"
+            torch.save({"meta": {"format": 2, "data_version": 1, "dataset": "a" * 64},
+                        "planner": Planner().state_dict(), "decoder": WindowDecoder().state_dict()}, path)
+            digest(path.read_bytes())
+            with self.assertRaisesRegex(FieldError, "corpus or format mismatch"):
+                load_checkpoint(path)

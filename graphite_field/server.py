@@ -75,7 +75,7 @@ def serve(directory, port, engine=None, host="127.0.0.1"):
                 origin = self.headers.get("Origin")
                 if origin is not None:
                     require(origin == f"http://{actual}", "origin", "Cross-origin editor requests are disabled.")
-                if self.path.partition("?")[0] in STATIC or self.path == "/api/config":
+                if self.path.partition("?")[0] in STATIC or self.path in ("/api/config", "/favicon.ico"):
                     operation()
                     return
                 if not concurrency.acquire(blocking=False):
@@ -107,6 +107,9 @@ def serve(directory, port, engine=None, host="127.0.0.1"):
             if url.path in STATIC:
                 name, typ = STATIC[url.path]
                 self.respond(files("graphite_field").joinpath("web", name).read_bytes(), typ)
+                return
+            if url.path == "/favicon.ico":
+                self.respond(b"", "image/x-icon", status=204)
                 return
             if url.path == "/api/config":
                 self.respond(canonical({"demo_prompt": DEMO_PROMPT, "engine": engine.identity if engine else "reference",

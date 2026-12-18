@@ -117,3 +117,17 @@ class EvidenceTests(unittest.TestCase):
             digest(path.read_bytes())
             with self.assertRaisesRegex(FieldError, "corpus or format mismatch"):
                 load_checkpoint(path)
+
+    def test_predicted_mask_contour_emits_serializable_marks(self):
+        try:
+            import torch
+            from graphite_field.net import guide_contour
+        except ModuleNotFoundError:
+            self.skipTest("PyTorch optional extra")
+        mask = torch.zeros(24, 24)
+        mask[4:20, 5:19] = .9
+        guides = guide_contour([[23] * 14 for _ in range(7)], mask.numpy())
+        self.assertEqual(len(guides), 7)
+        self.assertTrue(all(type(component) is float for path in guides
+                            for point in path for component in point))
+        self.assertIsInstance(canonical(guides), bytes)

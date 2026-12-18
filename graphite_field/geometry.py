@@ -79,7 +79,7 @@ def mask(kind, view, variant, size=24):
 
 
 def unit(value):
-    return round(min(1., max(0., value)), 7)
+    return round(float(min(1., max(0., value))), 7)
 
 
 def project(subject, points, view):

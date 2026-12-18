@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Graphite Field | Pencil studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script type="module" src="/studio.js"></script>
+</head>
+<body>
+<header class="header">
+  <a class="brand" href="/" aria-label="Graphite Field home"><span class="brand-icon" aria-hidden="true"></span>Graphite Field</a>
+  <nav class="views" aria-label="Workspace views">
+    <button class="view active" data-view="canvas" aria-pressed="true">Canvas</button>
+    <button class="view" data-view="replay" aria-pressed="false">Replay</button>
+    <button class="view" data-view="print" aria-pressed="false">Print</button>
+  </nav>
+  <div class="header-tools">
+    <span id="engine-label" class="model-label" title="Generation engine">Studio</span>
+    <button class="button compact" id="import-button">Open drawing</button>
+    <input id="import-file" type="file" accept=".json,application/json" hidden>
+  </div>
+</header>
+
+<main class="studio">
+  <section class="workspace" aria-label="Canvas workspace">
+    <div class="workspace-heading">
+      <div>
+        <div class="eyebrow">Drawing studio</div>
+        <h1 id="drawing-title">Moonlit study</h1>
+      </div>
+      <div class="history-controls">
+        <button class="button icon" id="undo" title="Undo" aria-label="Undo" disabled>↶</button>
+        <button class="button icon" id="redo" title="Redo" aria-label="Redo" disabled>↷</button>
+      </div>
+    </div>
+
+    <div id="canvas-view" class="panel-canvas">
+      <div class="canvas-toolbar">
+        <div class="tools" aria-label="Drawing tools">
+          <button class="tool active" data-tool="inspect" aria-pressed="true">Inspect</button>
+          <button class="tool" data-tool="region" aria-pressed="false">Redraw region</button>
+          <button class="tool" data-tool="protect" aria-pressed="false">Keep out</button>
+          <button class="tool" data-tool="eraser" aria-pressed="false">Erase</button>
+        </div>
+        <button class="link-button" id="clear-masks">Clear selection</button>
+      </div>
+      <div class="easel">
+        <div id="sheet" class="sheet" tabindex="0" role="group" aria-label="Drawing surface" aria-describedby="tool-help">
+          <img id="canvas-image" alt="Generated graphite drawing">
+          <div id="overlays" class="overlays" aria-hidden="true"></div>
+          <div id="paper-loading" class="paper-loading" aria-hidden="true"></div>
+        </div>
+      </div>
+      <div class="canvas-caption">
+        <span id="tool-help">Select a tool to edit the drawing.</span>
+        <span id="mark-count" class="mono">0 marks</span>
+      </div>
+    </div>
+
+    <div id="replay-view" class="alternate" hidden>
+      <div class="replay-grid">
+        <figure><img id="rough-image" alt="Rough construction drawing"><figcaption>Construction</figcaption></figure>
+        <figure><img id="replay-image" alt="Drawing at the selected replay frame"><figcaption id="replay-caption">Frame</figcaption></figure>
+      </div>
+      <label class="range-row">Timeline <input id="frame" aria-label="Replay frame" type="range" min="0" max="120" value="120"></label>
+    </div>
+    <div id="print-view" class="alternate" hidden>
+      <div class="print-sheet"><img id="print-image" alt="Print preview"></div>
+      <div class="print-options">
+        <label>Format<select id="format"><option value="png">PNG image</option><option value="pdf">Print PDF</option><option value="svg">SVG centerlines</option><option value="json">Editable drawing</option></select></label>
+        <label>Size<select id="print-size"><option value="960">960 × 768</option><option value="2400" selected>2400 × 1920</option><option value="3200">3200 × 2560</option></select></label>
+        <label>DPI<select id="dpi"><option>150</option><option selected>300</option><option>600</option></select></label>
+        <a class="button primary" id="download" download>Download</a>
+      </div>
+    </div>
+
+    <div class="status-line"><span id="status-dot" aria-hidden="true"></span><span id="status" role="status" aria-live="polite">Loading the studio</span></div>
+  </section>
+
+  <aside class="inspector" aria-label="Drawing settings">
+    <section class="panel composition">
+      <div class="panel-heading"><h2>Composition</h2><button id="reset-demo" class="link-button">Load study</button></div>
+      <form id="generation">
+        <label for="prompt" class="visually-hidden">Drawing prompt</label>
+        <textarea id="prompt" required maxlength="1000" rows="4" spellcheck="false" placeholder="One sphere at left, one vase at right."></textarea>
+        <div class="row duo">
+          <label>Viewpoint<select id="viewpoint"><option value="three-quarter">Three quarter</option><option value="front">Front</option><option value="overhead">Overhead</option></select></label>
+          <label>Seed<input id="seed" type="number" min="0" max="4294967295" value="42" required></label>
+        </div>
+        <div class="row duo">
+          <label>Paper<select id="paper"><option value="rough">Rough</option><option value="vellum">Vellum</option><option value="smooth">Smooth</option></select></label>
+          <label>Shadow<select id="shadow"><option value="35">Down right</option><option value="145">Down left</option><option value="0">Right</option><option value="90">Down</option><option value="180">Left</option><option value="215">Up left</option><option value="270">Up</option><option value="325">Up right</option></select></label>
+        </div>
+        <label class="slider-label" for="softness">Pencil softness <output id="softness-label" for="softness">88%</output></label>
+        <input id="softness" type="range" min="0" max="1" step=".01" value=".88" class="range">
+        <button id="generate" class="button primary full" type="submit"><span aria-hidden="true">✧</span> Generate drawing</button>
+      </form>
+    </section>
+
+    <section class="panel local">
+      <div class="panel-heading"><h2>Local redraw</h2><span id="mask-count" class="mono">No selection</span></div>
+      <div class="row duo">
+        <label>New shadow<select id="local-shadow"><option value="178">Left</option><option value="35">Down right</option><option value="145">Down left</option><option value="0">Right</option><option value="90">Down</option><option value="215">Up left</option><option value="270">Up</option><option value="325">Up right</option></select></label>
+        <label>Detail<select id="local-detail"><option value=".38">Light</option><option value=".74">Balanced</option><option value=".92" selected>Deep</option><option value="1">Dense</option></select></label>
+      </div>
+      <details class="coordinates"><summary>Rectangle coordinates</summary>
+        <label>Region x₀, y₀, x₁, y₁<input id="region-coordinates" placeholder="0.56, 0.53, 0.96, 0.87"></label>
+        <label>Keep out x₀, y₀, x₁, y₁<input id="protect-coordinates" placeholder="0.67, 0.55, 0.82, 0.67"></label>
+        <div class="duo row"><button class="button compact" id="set-region">Set region</button><button class="button compact" id="set-protect">Add keep out</button></div>
+      </details>
+      <button class="button full" id="apply-redraw" disabled>Apply region edit</button>
+    </section>
+
+    <section class="panel layer-panel">
+      <div class="panel-heading"><h2>Layers</h2><select id="medium" aria-label="Rendering medium"><option value="graphite">Graphite</option><option value="alpha">Alpha control</option></select></div>
+      <div id="layer-controls" class="layers"></div>
+      <details class="coordinates"><summary>Edit a stroke</summary>
+        <label>Stroke<select id="stroke-select" aria-label="Stroke to edit"></select></label>
+        <label>Pressure<input id="stroke-pressure" aria-label="Selected stroke pressure" type="range" min="0" max="1" step=".01" value=".6"></label>
+        <div class="duo row"><button class="button compact" id="apply-stroke">Set pressure</button><button class="button compact" id="delete-stroke">Remove</button></div>
+      </details>
+    </section>
+  </aside>
+</main>
+</body>
+</html>

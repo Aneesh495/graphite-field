@@ -237,7 +237,7 @@ def verify_training(training):
 
 def verify_demo(directory, engine=None):
     row = read_json(directory / "demo.json")
-    files_expected = {"before.png", "after.png", "construction.png", "original.json", "edited.json",
+    files_expected = {"before.png", "after.png", "alpha-control.png", "construction.png", "original.json", "edited.json",
                       "changed-mask.png", "print.pdf", "centerlines.svg"}
     require(set(row["sha256"]) == files_expected and all(
         digest((directory / name).read_bytes()) == identity for name, identity in row["sha256"].items()),
@@ -272,6 +272,19 @@ def verify_demo(directory, engine=None):
     for name, image in zip(("before.png", "after.png"), images):
         with Image.open(directory / name) as stored:
             require(np.array_equal(np.asarray(stored), image), "demo_pixels", "Raster does not reproduce saved strokes.")
+    alpha = np.asarray(renderer.render(before_drawing, w, h, mode="alpha"))
+    with Image.open(directory / "alpha-control.png") as asset:
+        require(np.array_equal(np.asarray(asset), alpha), "demo_alpha", "Alpha raster does not reproduce.")
+    control = row["same_stroke_alpha_control"]
+    expected_samples = [(i, mode) for i in range(4) for mode in
+                        (("graphite", "alpha") if i % 2 == 0 else ("alpha", "graphite"))]
+    samples = control["samples"]
+    mode_hashes = {"graphite": pixel_hash(images[0]), "alpha": pixel_hash(alpha)}
+    require([(s["replicate"], s["mode"]) for s in samples] == expected_samples and
+            all(s["rgb_sha256"] == mode_hashes[s["mode"]] and math.isfinite(s["ms"]) and s["ms"] > 0
+                for s in samples) and
+            control["different_pixels"] == int(np.any(images[0] != alpha, axis=-1).sum()) > 0,
+            "demo_alpha", "The same-stroke alpha comparison did not reproduce.")
     delta = np.any(images[0] != images[1], axis=-1)
     outside = outside_mask(patch.region, patch.protect, w, h)
     require((delta & outside).sum() == row["outside_changed_pixels"] == 0 and

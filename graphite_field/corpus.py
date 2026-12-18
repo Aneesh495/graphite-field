@@ -5,7 +5,7 @@ from collections import defaultdict
 from importlib.resources import files
 from random import Random
 
-from .core import SUBJECTS, VIEWS, canonical, digest, parse_prompt, require
+from .core import LOCATIONS, SHADOWS, SUBJECTS, VIEWS, canonical, digest, require
 from .geometry import mask, outline_windows, shade_windows
 
 DATA_VERSION = 1
@@ -77,6 +77,7 @@ def suite():
 def make_suite():
     rand = Random(281991)
     rows = []
+    seen = set()
     shadow = ("right", "down-left", "up-right", "up-left", "down", "left", "up", "down-right")
     locations = ("left", "right", "center", "upper-left", "lower-right", "upper-right", "lower-left", "top", "bottom")
     for family, kinds in FAMILIES.items():
@@ -84,16 +85,24 @@ def make_suite():
             n = 1 + (i % 6)
             subjects = []
             phrase = []
+            positions = []
             for place in rand.sample(locations, n):
                 kind = rand.choice(kinds)
                 phrase.append(f"one {kind} at {place}")
                 subjects.append(kind)
+                positions.append(list(LOCATIONS[place]))
             text = i % 10 == 0
-            prompt = ", ".join(phrase) + f". {VIEWS[i % 3]} viewpoint. Shadows {shadow[i % 8]}."
-            prompt += " Sign reads FIELD." if text else ""
+            suffix = f". {VIEWS[i % 3]} viewpoint. Shadows {shadow[i % 8]}."
+            suffix += " Sign reads FIELD." if text else ""
+            prompt = ", ".join(phrase) + suffix
+            if prompt in seen:
+                x = round(.17 + len(rows) / 605, 4)
+                phrase[-1] = f"one {subjects[-1]} at {x:.4f},0.5400"
+                prompt = ", ".join(phrase) + suffix
+                positions[-1] = [x, .54]
+            seen.add(prompt)
             scene_seed = (5, 6)[i % 2] + 7 * (700 + len(rows))
-            scene = parse_prompt(prompt, seed=scene_seed)
             rows.append({"id": f"{family}-{i:02d}", "prompt": prompt, "seed": scene_seed,
                          "family": family, "drawn_text_probe": text, "subjects": subjects,
-                         "positions": [list((s.x, s.y)) for s in scene.subjects], "shadow": scene.shadow})
+                         "positions": positions, "shadow": SHADOWS[shadow[i % 8]]})
     return {"version": SUITE_VERSION, "canonical_generator_seed": 281991, "rows": rows}

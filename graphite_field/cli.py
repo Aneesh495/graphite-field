@@ -11,6 +11,11 @@ from .operator import DEMO_PROMPT, apply_edit, demo, engine_for, export, generat
 from .render import Renderer
 
 
+def require_port(port):
+    if not 0 <= port <= 65535:
+        raise FieldError("port", "Use a port between 0 and 65535.")
+
+
 def output(value):
     print(json.dumps(value, indent=2, sort_keys=True))
 
@@ -94,6 +99,7 @@ def main(argv=None):
             output({k: v for k, v in result.items() if not k.endswith("_ids")})
         elif args.command == "serve":
             from .server import serve
+            require_port(args.port)
             serve(args.store, args.port, engine_for(args.checkpoint))
         elif args.command == "train":
             try:

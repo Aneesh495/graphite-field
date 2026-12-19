@@ -102,7 +102,10 @@ def main(argv=None):
             require_port(args.port)
             serve(args.store, args.port, engine_for(args.checkpoint))
         elif args.command == "train":
-            from .train import fit
+            try:
+                from .train import fit
+            except ImportError as exc:
+                raise FieldError("ml_dependency", "Install the learn extra to train the layout and stroke models.") from exc
             output(fit(args.out, args.seed, args.steps, not args.simple, args.pretrain_steps))
         elif args.command == "acceptance":
             from .evidence import capture

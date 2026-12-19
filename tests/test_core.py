@@ -167,3 +167,18 @@ class ContractTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertNotIn("Traceback", result.stderr)
                 self.assertEqual(json.loads(result.stdout)["error"]["code"], "port")
+
+    def test_cli_train_without_torch_reports_learn_extra(self):
+        with TemporaryDirectory() as folder:
+            output = Path(folder) / "training"
+            script = (
+                "import sys; sys.modules['torch'] = None; "
+                "from graphite_field.cli import main; "
+                "raise SystemExit(main(['train', '-o', sys.argv[1]]))"
+            )
+            result = subprocess.run([sys.executable, "-c", script, str(output)],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertEqual(json.loads(result.stdout)["error"]["code"], "ml_dependency")
+            self.assertFalse(output.exists())

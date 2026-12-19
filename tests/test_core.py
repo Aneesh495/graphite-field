@@ -158,3 +158,12 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertEqual(json.loads(result.stdout)["error"]["code"], "prompt")
             self.assertFalse(output.exists())
+
+    def test_cli_serve_rejects_port_outside_range(self):
+        for port in ("-1", "65536", "70000"):
+            with self.subTest(port=port):
+                result = subprocess.run([sys.executable, "-m", "graphite_field", "serve", "--port", port],
+                                        capture_output=True, text=True, timeout=10, check=False)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertEqual(json.loads(result.stdout)["error"]["code"], "port")

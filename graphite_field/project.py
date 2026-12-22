@@ -10,6 +10,7 @@ from .core import Drawing, atomic_write, canonical, digest, read_json, require
 
 LIMIT = 12_000_000
 STORE_LIMIT = 384_000_000
+ACTIONS = ("generate", "import", "redraw", "erase", "stroke")
 
 
 @dataclass(frozen=True)
@@ -42,7 +43,10 @@ class Store:
         require(path.is_file(), "snapshot_missing", "Snapshot was not found.")
         row = read_json(path, LIMIT)
         require(isinstance(row, dict) and set(row) == {"version", "drawing", "parent", "action"} and
-                row["version"] == 1, "snapshot", "Invalid snapshot schema.")
+                type(row["version"]) is int and row["version"] == 1 and
+                (row["parent"] is None or isinstance(row["parent"], str) and
+                 re.fullmatch(r"[a-f0-9]{64}", row["parent"])) and
+                row["action"] in ACTIONS, "snapshot", "Invalid snapshot schema.")
         value = Snapshot(Drawing.decode(row["drawing"]), row["parent"], row["action"])
         require(value.identity == identity, "snapshot_hash", "Snapshot digest does not match its name.")
         return value
@@ -51,7 +55,7 @@ class Store:
         drawing.validate()
         if parent is not None:
             self.get(parent)
-        require(action in ("generate", "import", "redraw", "erase", "stroke"),
+        require(action in ACTIONS,
                 "action", "Invalid project action.")
         snap = Snapshot(drawing, parent, action)
         payload = snap.encode()

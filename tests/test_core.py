@@ -130,6 +130,27 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(reopened.lineage(a.identity)[-1]["id"], root.identity)
             self.assertEqual(reopened.put(b.drawing, root.identity, "erase").identity, b.identity)
 
+    def test_rejects_invalid_snapshot_metadata_even_with_matching_digest(self):
+        from graphite_field.core import digest
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            store = Store(path)
+            valid = store.put(self.drawing)
+            payload = json.loads(valid.encode())
+            for update, code in (({"version": True}, "snapshot"),
+                                 ({"parent": "not-an-id"}, "snapshot"),
+                                 ({"action": "unknown"}, "snapshot")):
+                data = payload | update
+                raw = canonical(data)
+                identity = (valid.identity if "version" in update else digest(raw))
+                (path / (identity + ".json")).write_bytes(raw)
+                with self.subTest(update=update):
+                    with self.assertRaises(FieldError) as error:
+                        store.get(identity)
+                    self.assertEqual(error.exception.code, code)
+            (path / (valid.identity + ".json")).write_bytes(valid.encode())
+            self.assertEqual(store.get(valid.identity), valid)
+
     def test_recomputed_snapshot_payload_has_different_identity(self):
         with TemporaryDirectory() as folder:
             path = Path(folder)

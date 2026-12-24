@@ -54,3 +54,23 @@ make verify
 ```
 
 Install PyTorch first for training and acceptance. Use a fresh output directory when repeating a campaign. The published [GitHub Actions workflow](.github/workflows/release.yml) builds and tests the release from the source commit, stages it as a draft, checks hosted asset hashes and publishes a prerelease.
+
+### Audit synthetic mask generalization
+
+Run `python -m graphite_field audit-corpus` (or `graphite audit-corpus`) without
+PyTorch to inspect silhouette similarity at the model's 24×24 resolution.
+The report enumerates every frozen validation/test recipe and records its
+nearest same-subject/view training mask, exact intersection/union pixel counts
+and whether the existing full-target hash exclusion applies. Summaries exclude
+those full-target duplicates, as the training campaign already does.
+
+The audit also computes two inference-time, recipe-uniform training-only
+baselines: a global majority mask and a majority mask conditioned on the
+known subject and view. Ties are background. The nearest-mask figure is
+**target-aware diagnostic similarity, not a predictive baseline**. The
+majority baselines use the entire set of possible training recipes equally,
+not the campaign's randomly sampled configurations; the resulting scores
+are not directly comparable to its checkpoint metrics. Identical silhouettes
+do not imply duplicate pressure, hatch/stroke annotations, or data leakage
+outside the declared synthetic domain. They do reveal how much low-resolution
+shape information the held-out split shares with training.

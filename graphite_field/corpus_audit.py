@@ -23,15 +23,21 @@ def counts(reference, prediction):
     return intersection, union
 
 
-def nearest_mask(reference, candidates):
-    """Use exact IoU ratios and a stable lexicographic recipe-ID tie break."""
+def nearest_mask_detail(reference, candidates):
+    """Retain all exact top-IoU identities as well as the stable representative."""
     ranked = []
     for identity, candidate in candidates:
         intersection, union = counts(reference, candidate)
         ranked.append((-Fraction(intersection, union), identity, intersection, union))
     require(bool(ranked), "mask_audit", "No matching training silhouette recipes.")
-    _, identity, intersection, union = min(ranked)
-    return identity, intersection, union
+    best, identity, intersection, union = min(ranked)
+    tied = sorted(row[1] for row in ranked if row[0] == best)
+    return identity, intersection, union, tied
+
+
+def nearest_mask(reference, candidates):
+    """Use exact IoU ratios and a stable lexicographic recipe-ID tie break."""
+    return nearest_mask_detail(reference, candidates)[:3]
 
 
 def majority_mask(masks):
@@ -63,13 +69,14 @@ def audit_corpus():
     for row in sorted((row for row in rows if row["split"] != "train"), key=lambda r: r["id"]):
         bitmap = bitmaps[row["id"]]
         key = (row["subject"], row["orientation"])
-        neighbor_id, intersection, union = nearest_mask(bitmap, groups[key])
+        neighbor_id, intersection, union, tied = nearest_mask_detail(bitmap, groups[key])
         global_intersection, global_union = counts(bitmap, global_prediction)
         conditioned_intersection, conditioned_union = counts(bitmap, conditioned_predictions[key])
         held_out.append({
             "id": row["id"], "split": row["split"], "subject": row["subject"],
             "orientation": row["orientation"], "full_target_duplicate": row["target_sha256"] in excluded,
             "nearest_train_id": neighbor_id, "nearest_intersection": intersection, "nearest_union": union,
+            "nearest_tied_ids": tied,
             "global_prediction_intersection": global_intersection, "global_prediction_union": global_union,
             "conditioned_prediction_intersection": conditioned_intersection,
             "conditioned_prediction_union": conditioned_union,
@@ -83,6 +90,8 @@ def audit_corpus():
             "recipes": len(population), "included": len(included),
             "excluded_full_target": len(population) - len(included),
             "exact_mask": sum(r["nearest_intersection"] == r["nearest_union"] for r in included),
+            "nearest_tied_recipes": sum(len(r["nearest_tied_ids"]) > 1 for r in included),
+            "nearest_max_tie_size": max((len(r["nearest_tied_ids"]) for r in included), default=0),
             "at_least_95pct_iou": sum(r["nearest_intersection"] * 100 >= r["nearest_union"] * 95
                                      for r in included),
             "nearest_oracle_mean_iou": mean_iou(included, "nearest"),
@@ -96,5 +105,7 @@ def audit_corpus():
         "held_out": held_out,
         "scope": ("Nearest-mask IoU is a target-aware similarity diagnostic, not a predictor. "
                   "Majority masks use only training recipes, with equal recipe weights. "
-                  "This is not the sampled training campaign or a stroke-model generalization score."),
+                  "Exact maximum-IoU ties retain all winning recipe IDs; the representative uses "
+                  "the same stable lexicographic tie break. This is not the sampled training "
+                  "campaign or a stroke-model generalization score."),
     }

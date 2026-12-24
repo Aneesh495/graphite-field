@@ -51,7 +51,7 @@ class CorpusAuditTests(unittest.TestCase):
             self.assertEqual(stats["recipes"], len(held))
             self.assertEqual(stats["excluded_full_target"], len(held) - len(included))
             self.assertEqual(stats["included"], len(included))
-            local, global_scores, conditioned_scores = [], [], []
+            local, global_scores, conditioned_scores, tie_counts = [], [], [], []
             for r in held:
                 reference = bits[r["id"]]
                 matched = [t for t in training if
@@ -59,6 +59,8 @@ class CorpusAuditTests(unittest.TestCase):
                 nearest = min(matched, key=lambda t: (-score(reference, bits[t["id"]]), t["id"]))
                 observed = indexed[r["id"]]
                 self.assertEqual(observed["nearest_train_id"], nearest["id"])
+                ties = sorted(t["id"] for t in matched if score(reference, bits[t["id"]]) == score(reference, bits[nearest["id"]]))
+                self.assertEqual(observed["nearest_tied_ids"], ties)
                 self.assertEqual(observed["full_target_duplicate"], r["target_sha256"] in hashes)
                 self.assertEqual(observed["nearest_intersection"], len(reference & bits[nearest["id"]]))
                 self.assertEqual(observed["nearest_union"], len(reference | bits[nearest["id"]]))
@@ -66,8 +68,11 @@ class CorpusAuditTests(unittest.TestCase):
                 self.assertEqual(observed["conditioned_prediction_union"], len(reference | majority(matched)))
                 if r["target_sha256"] not in hashes:
                     local.append(score(reference, bits[nearest["id"]]))
+                    tie_counts.append(len(ties))
                     global_scores.append(score(reference, global_prediction))
                     conditioned_scores.append(score(reference, majority(matched)))
+            self.assertEqual(stats["nearest_tied_recipes"], sum(n>1 for n in tie_counts))
+            self.assertEqual(stats["nearest_max_tie_size"], max(tie_counts, default=0))
             self.assertEqual(stats["exact_mask"], sum(x == 1 for x in local))
             self.assertEqual(stats["at_least_95pct_iou"], sum(x >= Fraction(95, 100) for x in local))
             self.assertAlmostEqual(stats["global_majority_mean_iou"],
@@ -89,3 +94,13 @@ class CorpusAuditTests(unittest.TestCase):
         from graphite_field.corpus_audit import majority_mask
         result = majority_mask([np.array([True, True, False]), np.array([False, True, False])])
         np.testing.assert_array_equal(result, [False, True, False])
+
+    def test_exact_ratio_ties_keep_all_equal_neighbors(self):
+        from graphite_field.corpus_audit import nearest_mask_detail
+        import numpy as np
+        ref = np.array([True, True, False, False])
+        a = np.array([True, False, False, False])
+        b = np.array([True, True, True, True])
+        c = np.array([False, False, True, False])
+        for pairs in [[("z",b),("a",a),("c",c)], [("a",a),("c",c),("z",b)]]:
+            self.assertEqual(nearest_mask_detail(ref,pairs), ("a",1,2,["a","z"]))

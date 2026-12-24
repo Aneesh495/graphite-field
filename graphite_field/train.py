@@ -136,7 +136,7 @@ def save_checkpoint(path, content):
 
 
 def evaluate(planner, decoder, data, baseline_mask, baseline_tokens):
-    from .coordinate_metrics import argmax_tie_mae
+    from .coordinate_metrics import argmax_tie_mae, coordinate_group_rmse
 
     x, y, traits, inputs, tokens, ends = data
     with torch.inference_mode():
@@ -159,6 +159,10 @@ def evaluate(planner, decoder, data, baseline_mask, baseline_tokens):
                 "trait_mae": float((material.sigmoid() - traits).abs().mean()),
                 "teacher_forced_loss": float(masked_loss(logits, stop, flat_tokens, flat_ends)),
                 "coordinate_bin_mae": float((predicted - actual).abs()[active].float().mean()),
+                "coordinate_group_rmse": coordinate_group_rmse(
+                    predicted.reshape(len(x),3,*predicted.shape[1:]).cpu().numpy(),
+                    actual.reshape(len(x),3,*actual.shape[1:]).cpu().numpy(),
+                    active.reshape(len(x),3,*active.shape[1:]).cpu().numpy()),
                 "coordinate_bin_argmax_ties": argmax_tie_mae(logits[..., :10, :][active].cpu().numpy(),
                                                               actual[active].cpu().numpy()),
                 "marginal_coordinate_bin_mae": float((common_tokens - actual).abs()[active].float().mean()),

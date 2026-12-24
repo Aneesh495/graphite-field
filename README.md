@@ -87,3 +87,10 @@ an equal-budget model ablation. On the frozen 40 nonduplicate test recipes,
 the same-view nearest-oracle mean drops from 0.996 to 0.781 at 24×24 and
 0.988 to 0.785 at 48×48. The result survives the resolution change;
 it is not a measured stroke-model accuracy.
+
+Teacher-forced coordinate evaluation includes `coordinate_bin_argmax_ties`:
+the mean minimum and maximum absolute bin error among maximal-logit bins,
+the uniform tie-breaking expected MAE, and the tied-token fraction. Only
+non-padding coordinate fields are included. These diagnostics leave the
+decoder and nominal coordinate MAE unchanged; they do not infer calibrated
+probabilities or real-world accuracy.

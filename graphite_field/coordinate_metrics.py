@@ -23,3 +23,38 @@ def argmax_tie_mae(logits, truth):
     expected=(errors*ties).sum(axis=1)/counts
     return dict(min_mae=float(lo.mean()),max_mae=float(hi.mean()),
                 uniform_expected_mae=float(expected.mean()),tie_fraction=float((counts>1).mean()))
+
+
+def coordinate_group_rmse(predicted, truth, active):
+    """Separate active-token, equal-scene and decoder-layer coordinate errors.
+
+    Arrays are scene x decoder layer x window x coordinate field. Empty
+    scenes/layers are counted but excluded from denominators; padded token
+    coordinates never enter the error. This is descriptive, not calibration.
+    """
+    p, y, mask = np.asarray(predicted), np.asarray(truth), np.asarray(active)
+    if (p.ndim != 4 or p.shape != y.shape or p.shape != mask.shape
+            or any(n == 0 for n in p.shape) or p.dtype.kind not in "iu"
+            or y.dtype.kind not in "iu" or mask.dtype.kind != "b" or not mask.any()):
+        raise ValueError("Expected matching integer coordinates and nonempty boolean active mask")
+    squared = np.zeros(p.shape, dtype=np.float64)
+    squared[mask] = (p[mask].astype(np.float64) - y[mask].astype(np.float64)) ** 2
+    scene_counts = mask.sum(axis=(1,2,3))
+    scene_sums = squared.sum(axis=(1,2,3))
+    nonempty = scene_counts > 0
+    scene_mse = np.divide(scene_sums,scene_counts,out=np.zeros_like(scene_sums),where=nonempty)
+    worst = int(np.argmax(np.where(nonempty,scene_mse,-1.0)))
+    layer_counts = mask.sum(axis=(0,2,3))
+    layer_sums = squared.sum(axis=(0,2,3))
+    return {
+        "pooled_token_rmse": float(np.sqrt(squared.sum()/mask.sum())),
+        "balanced_scene_rmse": float(np.sqrt(scene_mse[nonempty].mean())),
+        "worst_scene": {"index":worst,"tokens":int(scene_counts[worst]),"rmse":float(np.sqrt(scene_mse[worst]))},
+        "active_tokens": int(mask.sum()),
+        "scenes_with_tokens": int(nonempty.sum()),
+        "scenes_total": int(len(scene_counts)),
+        "decoder_layers": [
+            {"index":i,"tokens":int(n),"rmse":float(np.sqrt(layer_sums[i]/n)) if n else None}
+            for i,n in enumerate(layer_counts)
+        ],
+    }

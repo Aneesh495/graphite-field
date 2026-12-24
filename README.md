@@ -94,3 +94,12 @@ the uniform tie-breaking expected MAE, and the tied-token fraction. Only
 non-padding coordinate fields are included. These diagnostics leave the
 decoder and nominal coordinate MAE unchanged; they do not infer calibrated
 probabilities or real-world accuracy.
+
+Teacher-forced evaluation also reports `coordinate_group_rmse`. Pooled
+RMSE weights every active coordinate token equally, while balanced-scene
+RMSE weights each nonempty scene equally by its mean squared coordinate
+error. The worst scene includes its index and active token count, and
+decoder-layer summaries retain support and RMSE separately. This makes
+small or short high-error scenes visible even when token-rich examples
+dominate the pooled score. Padded positions are excluded throughout;
+the existing MAE and decoder are unchanged.

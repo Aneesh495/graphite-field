@@ -75,7 +75,7 @@ def masked_loss(logits, end, tokens, stops):
 def training_sha():
     return digest(b"".join(Path(__file__).with_name(name).read_bytes()
                            for name in ("core.py", "geometry.py", "lettering.py", "corpus.py",
-                                        "net.py", "quickdraw.py", "train.py")))
+                                        "net.py", "quickdraw.py", "train.py", "coordinate_metrics.py")))
 
 
 def weights_digest(*models):

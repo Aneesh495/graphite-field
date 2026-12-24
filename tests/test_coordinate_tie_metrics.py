@@ -1,4 +1,5 @@
 import itertools
+import importlib.util
 import unittest
 import numpy as np
 
@@ -23,3 +24,22 @@ class CoordinateTieTests(unittest.TestCase):
         for logits,truth in (([[float("nan"),0.]],[0]), ([[1.,0.]],[2]), ([[1.,0.]],[True])):
             with self.assertRaises(ValueError):
                 argmax_tie_mae(logits,truth)
+
+    @unittest.skipUnless(importlib.util.find_spec("torch"), "optional learning dependencies not installed")
+    def test_real_teacher_forced_evaluation_includes_only_active_coordinates(self):
+        import torch
+        from graphite_field.net import Planner, WindowDecoder, MASK, WINDOWS, FIELDS
+        from graphite_field.train import config_samples, evaluate, targets
+
+        planner,decoder=Planner(),WindowDecoder()
+        with torch.no_grad():
+            for param in list(planner.parameters())+list(decoder.parameters()):
+                param.zero_()
+        data=targets(config_samples("test",1,47))
+        stats=evaluate(planner,decoder,data,torch.ones(MASK*MASK,dtype=torch.bool),
+                       torch.zeros((3,WINDOWS,FIELDS),dtype=torch.long))
+        ties=stats["coordinate_bin_argmax_ties"]
+        self.assertGreater(stats["coordinate_tokens"],0)
+        self.assertEqual(ties["tie_fraction"],1.)
+        self.assertEqual(ties["min_mae"],0.)
+        self.assertLessEqual(stats["coordinate_bin_mae"],ties["max_mae"])

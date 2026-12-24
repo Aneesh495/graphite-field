@@ -74,3 +74,16 @@ are not directly comparable to its checkpoint metrics. Identical silhouettes
 do not imply duplicate pressure, hatch/stroke annotations, or data leakage
 outside the declared synthetic domain. They do reveal how much low-resolution
 shape information the held-out split shares with training.
+
+To distinguish **new recipe variants** from **new subject transfer**, run
+`python -m graphite_field audit-subject-transfer`. It compares the same
+held-out test recipes at 24×24 and 48×48, excludes full-target training
+duplicates in both arms, and holds the orientation fixed. The subject-disjoint
+arm removes every training recipe of the test subject. It reports exact
+nearest-oracle intersections/unions and training-only majority masks per
+recipe, including the candidate counts. The seen and unseen training pools
+have different sizes, so this is a transfer difficulty diagnostic rather than
+an equal-budget model ablation. On the frozen 40 nonduplicate test recipes,
+the same-view nearest-oracle mean drops from 0.996 to 0.781 at 24×24 and
+0.988 to 0.785 at 48×48. The result survives the resolution change;
+it is not a measured stroke-model accuracy.

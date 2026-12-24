@@ -71,6 +71,7 @@ def main(argv=None):
     p.add_argument("--pretrain-steps", type=int, default=0, help="Quick, Draw! decoder warm-start updates.")
 
     command("audit-corpus", "Audit silhouette similarity and training-only mask baselines.")
+    command("audit-subject-transfer", "Compare seen-subject and subject-disjoint mask transfer.")
 
     p = command("acceptance", "Record render, prompt and synthetic training evidence.", True)
     p.add_argument("-o", "--out", type=Path, required=True)
@@ -112,6 +113,9 @@ def main(argv=None):
         elif args.command == "audit-corpus":
             from .corpus_audit import audit_corpus
             output(audit_corpus())
+        elif args.command == "audit-subject-transfer":
+            from .subject_transfer import audit_subject_transfer
+            output(audit_subject_transfer())
         elif args.command == "acceptance":
             from .evidence import capture
             output(capture(args.out, args.source, args.checkpoint, args.runs))

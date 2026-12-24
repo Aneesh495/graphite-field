@@ -4,6 +4,7 @@ The masked nearest-neighbor oracle sees the held-out target; majority
 predictions do not. Neither quantity measures the learned stroke model.
 """
 from collections import defaultdict
+from fractions import Fraction
 
 import numpy as np
 from PIL import __version__ as pillow_version
@@ -14,6 +15,39 @@ from .corpus_audit import counts, majority_mask, mean_iou, nearest_mask
 from .geometry import mask
 
 SIDES = (24, 48)
+
+
+LABELS = ("seen_nearest", "unseen_nearest", "seen_majority", "unseen_majority")
+
+
+def subject_composition(rows):
+    """Paired transfer difficulty under observed-recipe and equal-subject weights."""
+    groups = defaultdict(list)
+    for row in rows:
+        groups[row["subject"]].append(row)
+
+    def score(items, label):
+        return sum((Fraction(row[label+"_intersection"], row[label+"_union"])
+                    for row in items), Fraction()) / len(items)
+
+    def pretty(value):
+        return round(float(value), 6) if value is not None else None
+
+    subject_means = {key: {label: score(items, label) for label in LABELS}
+                     for key, items in sorted(groups.items())}
+    recipe = {label: score(rows, label) if rows else None for label in LABELS}
+    equal = {label: sum((mean[label] for mean in subject_means.values()), Fraction())
+             / len(subject_means) if subject_means else None for label in LABELS}
+    def gap(weights):
+        if not rows:
+            return None
+        return pretty(weights["seen_nearest"] - weights["unseen_nearest"])
+    return {"subjects": {key: {"recipes": len(groups[key]),
+                              "mean_iou": {label: pretty(v) for label,v in means.items()}}
+                         for key,means in subject_means.items()},
+            "recipe_weighted": {label: pretty(v) for label,v in recipe.items()},
+            "subject_equal": {label: pretty(v) for label,v in equal.items()},
+            "paired_nearest_gap": {"recipe_weighted": gap(recipe), "subject_equal": gap(equal)}}
 
 
 def audit_subject_transfer():
@@ -49,7 +83,7 @@ def audit_subject_transfer():
                 intersection, union = counts(reference, majority_mask([bitmaps[t["id"]] for t in pool]))
                 result.update({label + "_intersection": intersection, label + "_union": union})
             results.append(result)
-        summaries.append({"side": side, "rows": results, "mean_iou": {
+        summaries.append({"side": side, "rows": results, "subject_composition": subject_composition(results), "mean_iou": {
             label: mean_iou(results, label) for label in
             ("seen_nearest", "unseen_nearest", "seen_majority", "unseen_majority")}})
     return {"format": "graphite-subject-transfer-v1",

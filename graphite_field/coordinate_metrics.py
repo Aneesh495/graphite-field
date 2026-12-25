@@ -38,7 +38,16 @@ def coordinate_group_rmse(predicted, truth, active):
             or y.dtype.kind not in "iu" or mask.dtype.kind != "b" or not mask.any()):
         raise ValueError("Expected matching integer coordinates and nonempty boolean active mask")
     squared = np.zeros(p.shape, dtype=np.float64)
-    squared[mask] = (p[mask].astype(np.float64) - y[mask].astype(np.float64)) ** 2
+    px, yy = p[mask], y[mask]
+    # Preserve adjacent integer differences beyond binary64's exact integer range.
+    # The common small-coordinate path remains vectorized.
+    if (np.any(px > 2**53) or np.any(yy > 2**53)
+            or (px.dtype.kind == "i" and np.any(px < -(2**53)))
+            or (yy.dtype.kind == "i" and np.any(yy < -(2**53)))):
+        delta = (px.astype(object) - yy.astype(object)).astype(np.float64)
+    else:
+        delta = px.astype(np.float64) - yy.astype(np.float64)
+    squared[mask] = delta ** 2
     scene_counts = mask.sum(axis=(1,2,3))
     scene_sums = squared.sum(axis=(1,2,3))
     nonempty = scene_counts > 0

@@ -1,0 +1,37 @@
+"""Synthetic same-histogram controls, not a human preference or quality claim."""
+import unittest
+import numpy as np
+from graphite_field.texture import radial_power_mass, texture_spectrum_tv
+
+class TextureSpectrumTests(unittest.TestCase):
+    def test_equal_histogram_blind_to_spatial_frequency(self):
+        y,x=np.mgrid[:16,:24]
+        coarse=((x//6)%2)*255
+        fine=((x+y)%2)*255
+        np.testing.assert_array_equal(np.bincount(coarse.ravel()),np.bincount(fine.ravel()))
+        self.assertGreater(texture_spectrum_tv(coarse,fine),.95)
+        self.assertAlmostEqual(texture_spectrum_tv(coarse,np.roll(coarse,3,axis=1)),0.,places=12)
+    def test_mass_conservation_and_rectangular_transpose(self):
+        rng=np.random.default_rng(88)
+        for shape in [(1,5),(5,7),(8,9),(17,8),(32,32)]:
+            a=rng.normal(size=shape)
+            m=radial_power_mass(a)
+            self.assertAlmostEqual(float(m.sum()),float(np.var(a)),places=12)
+            np.testing.assert_allclose(m,radial_power_mass(a.T),atol=1e-12)
+            self.assertAlmostEqual(texture_spectrum_tv(a,2*a+3),0.,places=12)
+    def test_degenerate_and_bad_inputs(self):
+        self.assertEqual(texture_spectrum_tv(np.ones((3,4)),np.zeros((3,4))),0.)
+        self.assertEqual(texture_spectrum_tv(np.ones((3,4)),np.arange(12).reshape(3,4)),1.)
+        with self.assertRaises(ValueError):
+            texture_spectrum_tv(np.ones((2,3)),np.ones((3,2)))
+        with self.assertRaises(ValueError):
+            radial_power_mass(np.full((2,3),np.nan))
+    def test_prompt_evidence_integrates_metric(self):
+        from graphite_field.corpus import suite
+        from graphite_field.evidence import prompt_case, aggregate
+        from graphite_field.render import Renderer
+        row=suite()["rows"][0]
+        record,elapsed=prompt_case(row,None,Renderer())
+        self.assertIn("texture_spectrum_tv",record)
+        self.assertEqual(record["texture_spectrum_tv"],0.)
+        self.assertEqual(aggregate([record],[elapsed])["mean_texture_spectrum_tv"],0.)

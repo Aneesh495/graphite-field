@@ -23,8 +23,9 @@ from .operator import demo, engine_for, generate
 from .project import Store
 from .quickdraw import load_subset, resources as quickdraw_resources
 from .render import Renderer, redraw
+from .texture import texture_spectrum_tv
 
-VERSION = 2
+VERSION = 3
 FIXED_REPORTS = ("local-11", "local-23", "local-47", "simple-11", "transfer-11")
 BENCHMARK_SIDE = 96
 ALLOWED_FILE = re.compile(r"(?:demo/|training/|blind/)?[a-zA-Z0-9._-]{1,100}")
@@ -175,8 +176,9 @@ def prompt_case(row, engine, renderer, blind_directory=None, index=0):
     shadow = direction(learned)
     cast_error = None if shadow is None else round(abs((shadow - row["shadow"] + 180) % 360 - 180), 5)
     first, second = image_pair(renderer, learned, control)
-    histograms = [np.histogram(np.asarray(image.convert("L")), bins=16, range=(0, 256))[0]
-                  for image in (first, second)]
+    grayscale = [np.asarray(image.convert("L")) for image in (first, second)]
+    histograms = [np.histogram(image, bins=16, range=(0, 256))[0] for image in grayscale]
+    texture_distance = texture_spectrum_tv(*grayscale)
     hist_distance = float(np.abs(histograms[0] - histograms[1]).sum() / (144 * 115 * 2))
     if blind_directory is not None and index % 10 == 0:
         from .render import encode_image
@@ -189,7 +191,8 @@ def prompt_case(row, engine, renderer, blind_directory=None, index=0):
         "learned_contour_windows": len(contours), "slot_adherence": correct,
         "explicit_subject_count": len(actual), "casts_direction_absolute_error_deg": cast_error,
         "mean_contour_turn_rad": round(statistics.mean(bends), 6) if bends else None,
-        "tonal_histogram_tv": round(hist_distance, 6), "learned_pixels": pixel_hash(first),
+        "tonal_histogram_tv": round(hist_distance, 6),
+        "texture_spectrum_tv": round(texture_distance, 6), "learned_pixels": pixel_hash(first),
         "reference_pixels": pixel_hash(second),
         "drawn_text": lettering_result(learned, row["drawn_text_expected"], first, renderer),
     }
@@ -383,6 +386,7 @@ def aggregate(records, timings):
             "verified_text_probes": sum(r["drawn_text"] is not None for r in records),
             "mean_cast_direction_error_deg": round(statistics.mean(shadows), 5) if shadows else None,
             "mean_tonal_histogram_tv": round(statistics.mean(r["tonal_histogram_tv"] for r in records), 6),
+            "mean_texture_spectrum_tv": round(statistics.mean(r["texture_spectrum_tv"] for r in records), 6),
             "time_to_first_usable_stroke_ms_median": round(statistics.median(round(t, 4) for t in timings), 4)}
 
 

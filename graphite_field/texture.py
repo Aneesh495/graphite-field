@@ -118,3 +118,35 @@ def linear_texture_registration(reference, candidate, *, max_shift, min_overlap=
             "equivalent_peak_count":len(ties),
             "evaluated_offsets":len(records),
             "minimum_paired_pixels":minimum}
+
+
+def texture_contrast_response(reference, candidate):
+    """Fit signed contrast transfer, separating brightness bias and residual.
+
+    A negative gain means inverted contrast, even if large shared brightness
+    makes raw relative error small. Fit is descriptive, not semantic fidelity.
+    Constant reference has no identifiable gain; return null for both ratios.
+    """
+    a, b = np.asarray(reference), np.asarray(candidate)
+    if (a.shape != b.shape or a.ndim != 2 or not all(a.shape)
+            or a.dtype.kind not in "fiu" or b.dtype.kind not in "fiu"
+            or not np.isfinite(a).all() or not np.isfinite(b).all()):
+        raise ValueError("expected equal finite nonempty real grayscale images")
+    a, b = a.astype(np.float64), b.astype(np.float64)
+    scale = max(float(np.max(np.abs(a))), float(np.max(np.abs(b)))) or 1.0
+    if not np.isfinite(scale):
+        raise ValueError("image magnitude is not representable")
+    a, b = a / scale, b / scale
+    bias = float((b.mean() - a.mean()) * scale)
+    x, y = (a - a.mean()).ravel(), (b - b.mean()).ravel()
+    norm = float(np.linalg.norm(x))
+    if not np.isfinite(bias):
+        raise ValueError("brightness bias is not representable")
+    if norm == 0 or np.all(a == a.flat[0]):
+        return {"mean_bias": bias, "contrast_gain": None, "unexplained_relative_rms": None}
+    unit = x / norm
+    gain = float(unit @ y / norm)
+    unexplained = float(np.linalg.norm(y - (unit @ y) * unit) / norm)
+    if not np.isfinite([gain, unexplained]).all():
+        raise ValueError("contrast response is not representable")
+    return {"mean_bias": bias, "contrast_gain": gain, "unexplained_relative_rms": unexplained}

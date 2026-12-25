@@ -59,3 +59,17 @@ correlation 1; the median maximum with at least 72 pixels was 0.258.
 All 120 deliberately shifted, noiseless controls were recovered under
 that support constraint. This demonstrates the small-overlap problem,
 not a universal threshold or a real-image accuracy claim.
+
+### Signed contrast response (synthetic diagnostic)
+
+`texture_contrast_response(reference, candidate)` fits brightness-independent
+signed contrast gain and reports unexplained RMS relative to reference
+texture. Contrast inversion can have a tiny raw relative image error under
+a large shared baseline; gain below zero is evidence of inversion in this
+linear descriptive fit, not semantic fidelity. A constant reference returns
+null for gain and residual ratio. Registration is a separate operation.
+
+A fixed-seed 400-case synthetic inversion experiment (baseline 20–100,
+gain −1.5 to −0.5, Gaussian noise SD 0.05) found 391 cases with raw relative
+L2 below 0.1 but fluctuation-relative L2 above one. All 400 fitted gains were
+negative. Independent least-squares comparison agreed within 1.3e-14.

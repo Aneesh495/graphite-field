@@ -33,3 +33,15 @@ Time to the first usable stroke is the time until the generated drawing returns 
 The same-stroke renderer control records four in-process cold-tile measurements per medium, alternating the order. Compare `demo/before.png` and `demo/alpha-control.png` for the medium effect. Both modes use the same dimensions, drawing and original stroke IDs.
 
 The strict verifier recomputes acceptance from captured inputs, including the pretraining stage and held-out metrics. It checks the source SHA and installed source map. GitHub's returned tag object and the checked asset digests bind the released build to the repository. Tensor library and CPU differences can affect exact free-running replay. On another platform, `verify --portable-demo` checks the evidence asset inventory, retained strokes, protected pixels and print dimensions, and reports observed drift instead of certifying exact replay.
+
+### Phase-sensitive texture checks
+
+The radial spectrum comparison intentionally ignores spatial phase.
+For equal-sized grayscale arrays, `graphite_field.texture.periodic_texture_registration`
+reports normalized correlation at zero offset and the maximum over
+all circular shifts. Valid unique offsets are row/column shifts applied
+to the candidate; ambiguous peaks are counted and have no reported
+single offset. Constant arrays have no defined correlation. A matching
+texture spectrum therefore should not be interpreted as spatial
+fidelity. Periodic registration is a diagnostic, not an instruction
+to move an image or a substitute for blind artist judgments.

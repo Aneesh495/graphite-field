@@ -67,3 +67,48 @@ def coordinate_group_rmse(predicted, truth, active):
             for i,n in enumerate(layer_counts)
         ],
     }
+
+
+def paired_scene_coordinate_audit(first, second, truth, active):
+    """Exact two-sided sign-flip tail for paired absolute coordinate errors.
+
+    Swap the two systems jointly within each independent scene, conditional on
+    fixed paired observations and exchangeability under the null. A tokenwise
+    reference is available only on tiny inputs; it is not valid for dependent
+    tokens. The statistic sums integer absolute-error differences, not RMSE.
+    """
+    a, b, y, mask = map(np.asarray, (first, second, truth, active))
+    if (a.ndim != 4 or a.shape != b.shape or a.shape != y.shape or a.shape != mask.shape
+            or any(value.dtype.kind not in "iu" for value in (a, b, y))
+            or mask.dtype.kind != "b" or not mask.any()):
+        raise ValueError("Expected matched integer coordinate arrays and active mask")
+    deltas = []
+    totals = []
+    for index in range(a.shape[0]):
+        selected = mask[index]
+        if not selected.any():
+            continue
+        row = [abs(int(x)-int(t))-abs(int(z)-int(t)) for x,z,t in
+               zip(a[index][selected], b[index][selected], y[index][selected], strict=True)]
+        deltas.extend(row)
+        totals.append(sum(row))
+    if not 2 <= len(totals) <= 16:
+        raise ValueError("Exact audit supports 2..16 nonempty paired scenes")
+
+    def tail(weights):
+        observed = abs(sum(weights))
+        sums = {0: 1}
+        for weight in weights:
+            next_sums = {}
+            for value, count in sums.items():
+                for signed in (value + weight, value - weight):
+                    next_sums[signed] = next_sums.get(signed, 0) + count
+            sums = next_sums
+        extreme = sum(count for value, count in sums.items() if abs(value) >= observed)
+        return {"extreme": extreme, "assignments": 2**len(weights),
+                "tail_fraction": extreme / (2**len(weights))}
+
+    return {"scene_error_differences": totals, "active_tokens": len(deltas),
+            "scene_swap": tail(totals),
+            "independent_token_reference": tail(deltas) if len(deltas)<=20 else None,
+            "scope": "conditional paired scene swaps; independent-scene exchangeability required"}

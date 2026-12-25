@@ -68,3 +68,53 @@ def periodic_texture_registration(reference, candidate):
             "best_correlation": float(np.clip(peak,-1,1)),
             "equivalent_peak_count": len(peaks),
             "shift_yx": [int(v) for v in peaks[0]] if len(peaks)==1 else None}
+
+
+def linear_texture_registration(reference, candidate, *, max_shift, min_overlap=.5):
+    """Search nonperiodic offsets of the candidate with supported Pearson peaks.
+
+    Only in-domain pairs enter each correlation. Require at least three
+    pixels and the requested fraction of the original image area. A unique
+    best shift is returned only if the peak does not tie within 1e-12;
+    constant overlaps are uninformative. This bounded direct search is
+    descriptive, not a statistical significance or semantic fidelity test.
+    """
+    a,b = np.asarray(reference),np.asarray(candidate)
+    if (a.shape != b.shape or a.ndim != 2 or not all(a.shape)
+            or a.dtype.kind not in "fiu" or b.dtype.kind not in "fiu"
+            or not np.isfinite(a).all() or not np.isfinite(b).all()):
+        raise ValueError("expected equal finite nonempty real grayscale images")
+    if (not isinstance(max_shift,(tuple,list)) or len(max_shift)!=2
+            or any(isinstance(v,(bool,np.bool_)) or not isinstance(v,(int,np.integer))
+                   or not 0<=v<n for v,n in zip(max_shift,a.shape))):
+        raise ValueError("max_shift must be two in-domain nonnegative integers")
+    if not isinstance(min_overlap,(int,float,np.integer,np.floating)) or not 0<min_overlap<=1:
+        raise ValueError("min_overlap must be in (0,1]")
+    minimum=max(3,int(np.ceil(min_overlap*a.size)))
+    h,w=a.shape
+    def unit(x):
+        x=x.astype(np.float64).ravel()
+        scale=np.max(np.abs(x))
+        if not scale or np.all(x==x[0]): return None
+        x=x/scale
+        x=x-x.mean()
+        norm=np.linalg.norm(x)
+        return x/norm if norm else None
+    records=[]
+    for dy in range(-max_shift[0],max_shift[0]+1):
+        for dx in range(-max_shift[1],max_shift[1]+1):
+            count=(h-abs(dy))*(w-abs(dx))
+            if count<minimum: continue
+            x=unit(a[max(dy,0):min(h,h+dy),max(dx,0):min(w,w+dx)])
+            y=unit(b[max(-dy,0):min(h,h-dy),max(-dx,0):min(w,w-dx)])
+            if x is not None and y is not None:
+                records.append((float(np.clip(x@y,-1,1)),dy,dx,count))
+    if not records: return None
+    peak=max(r[0] for r in records)
+    ties=[r for r in records if abs(r[0]-peak)<=1e-12]
+    return {"best_correlation":peak,
+            "shift_yx":[ties[0][1],ties[0][2]] if len(ties)==1 else None,
+            "paired_pixels":ties[0][3] if len(ties)==1 else None,
+            "equivalent_peak_count":len(ties),
+            "evaluated_offsets":len(records),
+            "minimum_paired_pixels":minimum}

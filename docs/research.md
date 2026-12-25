@@ -45,3 +45,17 @@ single offset. Constant arrays have no defined correlation. A matching
 texture spectrum therefore should not be interpreted as spatial
 fidelity. Periodic registration is a diagnostic, not an instruction
 to move an image or a substitute for blind artist judgments.
+
+### Nonperiodic registration support
+
+`linear_texture_registration(reference, candidate, max_shift=(dy, dx),
+min_overlap=.5)` restricts the search to finite overlapping pixels; no
+wraparound is allowed. Each candidate requires at least three pixels and
+the specified support fraction. A unique peak reports its offset and
+paired pixel count, ties report no single offset, and constant overlaps
+are excluded. In 120 seeded independent 12×12 Gaussian field pairs,
+unrestricted searches allowing two-pixel overlaps all attained Pearson
+correlation 1; the median maximum with at least 72 pixels was 0.258.
+All 120 deliberately shifted, noiseless controls were recovered under
+that support constraint. This demonstrates the small-overlap problem,
+not a universal threshold or a real-image accuracy claim.

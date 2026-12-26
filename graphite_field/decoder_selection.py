@@ -5,9 +5,15 @@ import numpy as np
 
 
 def _scene_ids(ids, count):
-    ids = tuple(ids)
-    if len(ids) != count or any(type(x) is not str or not x for x in ids) or len(set(ids)) != count:
-        raise ValueError("Require unique nonempty scene IDs")
+    if isinstance(ids, (str, bytes)):
+        raise ValueError("Scene IDs must be a collection, not a scalar")
+    try:
+        ids = tuple(ids)
+    except TypeError as exc:
+        raise ValueError("Require a collection of scene IDs") from exc
+    if (len(ids) != count or any(type(x) is not str or not x or x.strip() != x for x in ids)
+            or len(set(ids)) != count):
+        raise ValueError("Require unique nonempty canonical scene IDs")
     return set(ids)
 
 
@@ -46,4 +52,6 @@ def decoder_selection_audit(candidates, validation, confirmation):
     held = _score(candidates[winner][1], cy, cm)
     return {"selected": winner, "validation_scene_mae": float(scores[winner]),
             "confirmation_scene_mae": float(held), "confirmation_minus_validation": float(held-scores[winner]),
-            "candidate_count": len(scores), "validation_scenes": len(y), "confirmation_scenes": len(cy)}
+            "candidate_count": len(scores), "validation_scenes": len(y), "confirmation_scenes": len(cy),
+            "validation_scenes_with_tokens": int(np.asarray(m).any(axis=(1,2,3)).sum()),
+            "confirmation_scenes_with_tokens": int(np.asarray(cm).any(axis=(1,2,3)).sum())}

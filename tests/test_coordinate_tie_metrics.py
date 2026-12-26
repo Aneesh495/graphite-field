@@ -25,6 +25,13 @@ class CoordinateTieTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 argmax_tie_mae(logits,truth)
 
+    def test_argmax_requires_an_ordered_real_numeric_domain(self):
+        for logits in (np.array([[1+2j, 1+3j]]), np.array([[1, 2]], dtype=object),
+                       np.array([["1", "2"]]), np.array([[True, False]])):
+            with self.assertRaises(ValueError):
+                argmax_tie_mae(logits, [0])
+        self.assertEqual(argmax_tie_mae([[4,4]],[0])["uniform_expected_mae"], .5)
+
     @unittest.skipUnless(importlib.util.find_spec("torch"), "optional learning dependencies not installed")
     def test_real_teacher_forced_evaluation_includes_only_active_coordinates(self):
         import torch

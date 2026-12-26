@@ -12,7 +12,7 @@ def argmax_tie_mae(logits, truth):
     a=np.asarray(logits)
     y=np.asarray(truth)
     if (a.ndim!=2 or y.ndim!=1 or a.shape[0]!=y.size or not y.size
-            or a.shape[1]==0 or y.dtype.kind not in "iu"
+            or a.shape[1]==0 or a.dtype.kind not in "fiu" or y.dtype.kind not in "iu"
             or not np.isfinite(a).all() or np.any(y<0) or np.any(y>=a.shape[1])):
         raise ValueError("Expected finite active logits and matching integer targets")
     ties=a==a.max(axis=1,keepdims=True)

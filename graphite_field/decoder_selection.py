@@ -55,3 +55,53 @@ def decoder_selection_audit(candidates, validation, confirmation):
             "candidate_count": len(scores), "validation_scenes": len(y), "confirmation_scenes": len(cy),
             "validation_scenes_with_tokens": int(np.asarray(m).any(axis=(1,2,3)).sum()),
             "confirmation_scenes_with_tokens": int(np.asarray(cm).any(axis=(1,2,3)).sum())}
+
+
+def decoder_completion_bounds(a, b, truth, active, available_a, available_b, min_bin, max_bin):
+    """Sharp equal-scene MAE(A)-MAE(B) bounds for known truth and missing predictions.
+
+    Every planned coordinate remains in the active mask. Unavailable predictions
+    may take any integer bin in [min_bin, max_bin]. Padding is ignored; an
+    entirely empty active scene is not evidence. No missing-at-random assumption.
+    """
+    a, b, y, mask, ma, mb = map(np.asarray, (a, b, truth, active, available_a, available_b))
+    if (type(min_bin) is not int or type(max_bin) is not int or min_bin > max_bin
+            or y.ndim != 4 or not mask.any()
+            or any(x.shape != y.shape for x in (a, b, mask, ma, mb))
+            or any(x.dtype.kind not in "iu" for x in (a, b, y))
+            or any(x.dtype.kind != "b" for x in (mask, ma, mb))):
+        raise ValueError("Require aligned integer bins, boolean masks and a nonempty active roster")
+    lower, upper, scenes, missing = Fraction(), Fraction(), 0, 0
+    for pa, pb, target, active_scene, aa, bb in zip(a, b, y, mask, ma, mb, strict=True):
+        count = int(active_scene.sum())
+        if not count:
+            continue
+        scenes += 1
+        lo, hi = 0, 0
+        for xa, xb, yy, va, vb in zip(pa[active_scene], pb[active_scene], target[active_scene],
+                                       aa[active_scene], bb[active_scene], strict=True):
+            xa, xb, yy = int(xa), int(xb), int(yy)
+            if not min_bin <= yy <= max_bin:
+                raise ValueError("Active truth outside declared bin range")
+
+            def error_bounds(x, present):
+                if present:
+                    if not min_bin <= x <= max_bin:
+                        raise ValueError("Available prediction outside declared bin range")
+                    error = abs(x - yy)
+                    return error, error
+                return 0, max(yy - min_bin, max_bin - yy)
+
+            al, ah = error_bounds(xa, va)
+            bl, bh = error_bounds(xb, vb)
+            lo += al - bh
+            hi += ah - bl
+            missing += int(not va) + int(not vb)
+        lower += Fraction(lo, count)
+        upper += Fraction(hi, count)
+    lower /= scenes
+    upper /= scenes
+    return {"lower": float(lower), "upper": float(upper),
+            "lower_exact": str(lower), "upper_exact": str(upper),
+            "strict_direction": -1 if upper < 0 else 1 if lower > 0 else 0,
+            "active_scenes": scenes, "missing_predictions": missing}

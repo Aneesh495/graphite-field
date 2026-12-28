@@ -20,6 +20,20 @@ class ContractTests(unittest.TestCase):
         self.scene = parse_prompt(DEMO_PROMPT)
         self.drawing = reference_drawing(self.scene)
 
+    def test_out_of_range_integer_coordinates_are_contract_errors(self):
+        # Python integers can exceed binary64 range without the coordinate
+        # being a valid finite normalized drawing value.
+        for value in (10**400, -(10**400)):
+            with self.assertRaises(FieldError) as raised:
+                Box(value, 0, 1, 1).validate()
+            self.assertEqual(raised.exception.code, "box")
+            drawing = self.drawing.to_dict()
+            drawing["scene"]["subjects"][0]["x"] = value
+            with self.assertRaises(FieldError) as raised:
+                Drawing.decode(drawing)
+            self.assertEqual(raised.exception.code, "subject")
+        self.assertEqual(Box(0, 0, 1, 1).validate(), Box(0, 0, 1, 1))
+
     def test_prompt_count_location_controls(self):
         self.assertEqual([s.kind for s in self.scene.subjects], ["lamp", "sphere", "vase"])
         self.assertEqual([s.x for s in self.scene.subjects], [.50, .24, .76])

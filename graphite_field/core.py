@@ -41,7 +41,11 @@ def require(condition, code, message):
 
 
 def finite(value, low=0.0, high=1.0):
-    return type(value) in (int, float) and math.isfinite(value) and low <= value <= high
+    # Python integers are finite without a binary64 conversion. Range-check
+    # them directly so out-of-range JSON integers raise our domain error.
+    if type(value) is int:
+        return low <= value <= high
+    return type(value) is float and math.isfinite(value) and low <= value <= high
 
 
 def canonical(data):

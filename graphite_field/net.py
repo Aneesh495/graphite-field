@@ -145,18 +145,32 @@ def silhouette_boundary(mask):
         ):
             if not (0 <= adjacent_x < MASK and 0 <= adjacent_y < MASK and inside[adjacent_y, adjacent_x]):
                 adjacency.setdefault(a, []).append(b)
+    # Directed edges have occupied pixels on their right. At a corner
+    # shared by diagonal pixels, follow the right-turn continuation instead
+    # of the insertion order, which can splice separate loops together.
+    def direction(a, b):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        return 0 if dx > 0 else 1 if dy > 0 else 2 if dx < 0 else 3
+
+    turn_priority = {1: 0, 0: 1, 3: 2, 2: 3}
     contours = []
     while adjacency:
         start = min(adjacency)
         point = start
+        previous = None
         polygon = [start]
         while point in adjacency:
             options = adjacency[point]
-            target = options.pop(0)
+            index = 0
+            if previous is not None and len(options) > 1:
+                incoming = direction(previous, point)
+                index = min(range(len(options)), key=lambda i: turn_priority[
+                    (direction(point, options[i]) - incoming) % 4])
+            target = options.pop(index)
             if not options:
                 del adjacency[point]
             polygon.append(target)
-            point = target
+            previous, point = point, target
             if point == start:
                 contours.append(polygon[:-1])
                 break

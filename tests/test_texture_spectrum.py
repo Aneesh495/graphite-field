@@ -26,6 +26,19 @@ class TextureSpectrumTests(unittest.TestCase):
             texture_spectrum_tv(np.ones((2,3)),np.ones((3,2)))
         with self.assertRaises(ValueError):
             radial_power_mass(np.full((2,3),np.nan))
+    def test_extreme_contrast_keeps_normalized_frequency_mass(self):
+        pattern=np.array([[0.,1.,0.,1.],[1.,0.,1.,0.]])
+        low,high=pattern*1.e-300,pattern*1.e300
+        self.assertAlmostEqual(texture_spectrum_tv(low,high),0.0,places=12)
+        self.assertEqual(texture_spectrum_tv(low,np.zeros_like(low)),1.0)
+        self.assertEqual(texture_spectrum_tv(np.full_like(pattern,1.e308),np.zeros_like(pattern)),0.0)
+        np.testing.assert_array_equal(radial_power_mass(np.full_like(pattern,1.e308)),0.0)
+        m=radial_power_mass(pattern*1.e150)
+        self.assertTrue(np.isfinite(m).all())
+        self.assertAlmostEqual(float(m.sum()/1.e300),.25,places=12)
+        with self.assertRaisesRegex(ValueError,"representable"):
+            radial_power_mass(high)
+
     def test_prompt_evidence_integrates_metric(self):
         from graphite_field.corpus import suite
         from graphite_field.evidence import prompt_case, aggregate

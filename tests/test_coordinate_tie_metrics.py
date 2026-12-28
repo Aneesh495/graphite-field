@@ -50,3 +50,61 @@ class CoordinateTieTests(unittest.TestCase):
         self.assertEqual(ties["tie_fraction"],1.)
         self.assertEqual(ties["min_mae"],0.)
         self.assertLessEqual(stats["coordinate_bin_mae"],ties["max_mae"])
+
+
+    def test_sparse_and_dense_maxima_match_literal_error_arrays(self):
+        rng = np.random.default_rng(331)
+        for rows in [1, 5, 31]:
+            for bins in [1, 3, 17, 129]:
+                for density in [1, 2, bins]:
+                    logits = rng.integers(-10, 0, size=(rows, bins))
+                    for row in logits:
+                        row[rng.choice(bins, min(density, bins), replace=False)] = 5
+                    truth = rng.integers(0, bins, rows)
+                    all_errors = [np.abs(np.flatnonzero(row == row.max()) - y)
+                                  for row, y in zip(logits, truth, strict=True)]
+                    actual = argmax_tie_mae(logits, truth)
+                    self.assertEqual(actual, {
+                        "min_mae": float(np.mean([v.min() for v in all_errors])),
+                        "max_mae": float(np.mean([v.max() for v in all_errors])),
+                        "uniform_expected_mae": float(np.mean([v.mean() for v in all_errors])),
+                        "tie_fraction": float(np.mean([len(v) > 1 for v in all_errors])),
+                    })
+
+    def test_paired_native_sparse_decoder_tie_workload(self):
+        import time
+        import statistics
+        rng = np.random.default_rng(312)
+        logits = rng.standard_normal((1024, 2048))
+        target = rng.integers(0, 2048, 1024)
+        for i, row in enumerate(logits):
+            if i % 3 == 0:
+                row[-2:] = row.max() + 1
+        def prior():
+            a, y = np.asarray(logits), np.asarray(target)
+            if (a.ndim != 2 or y.ndim != 1 or a.shape[0] != y.size or not y.size
+                    or a.shape[1] == 0 or a.dtype.kind not in "fiu" or y.dtype.kind not in "iu"
+                    or not np.isfinite(a).all() or np.any(y < 0) or np.any(y >= a.shape[1])):
+                raise ValueError("Expected finite active logits and matching integer targets")
+            ties = a == a.max(axis=1, keepdims=True)
+            counts = ties.sum(axis=1)
+            errors = np.abs(np.arange(a.shape[1], dtype=np.int64)[None, :] - y.astype(np.int64)[:, None])
+            lo = np.where(ties, errors, a.shape[1]).min(axis=1)
+            hi = np.where(ties, errors, 0).max(axis=1)
+            expected = (errors * ties).sum(axis=1) / counts
+            return dict(min_mae=float(lo.mean()), max_mae=float(hi.mean()),
+                        uniform_expected_mae=float(expected.mean()), tie_fraction=float((counts > 1).mean()))
+        def sparse():
+            return argmax_tie_mae(logits, target)
+        self.assertEqual(prior(), sparse())
+        times = [[], []]
+        for rep in range(5):
+            values = [None, None]
+            for side in ([0, 1] if rep % 2 == 0 else [1, 0]):
+                start = time.perf_counter()
+                values[side] = (prior, sparse)[side]()
+                times[side].append((time.perf_counter() - start) * 1000)
+            self.assertEqual(*values)
+        print(f"Coordinate tie metrics: {logits.size} dense error entries -> "
+              f"{int((logits == logits.max(axis=1, keepdims=True)).sum())} sparse entries, "
+              f"paired {statistics.median(times[0]):.3f} -> {statistics.median(times[1]):.3f} ms")

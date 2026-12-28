@@ -17,10 +17,24 @@ def argmax_tie_mae(logits, truth):
         raise ValueError("Expected finite active logits and matching integer targets")
     ties=a==a.max(axis=1,keepdims=True)
     counts=ties.sum(axis=1)
-    errors=np.abs(np.arange(a.shape[1],dtype=np.int64)[None,:]-y.astype(np.int64)[:,None])
-    lo=np.where(ties,errors,a.shape[1]).min(axis=1)
-    hi=np.where(ties,errors,0).max(axis=1)
-    expected=(errors*ties).sum(axis=1)/counts
+    # Typical decoder rows have one or a few maximal bins. Do not allocate
+    # a dense integer error matrix and two masked copies for nonmaximal bins.
+    # Dense adversarial ties retain the contiguous vectorized reference path.
+    if int(counts.sum()) * 4 <= a.size:
+        rows, columns = np.nonzero(ties)
+        errors = np.abs(columns.astype(np.int64) - y[rows].astype(np.int64))
+        lo = np.full(a.shape[0], a.shape[1], dtype=np.int64)
+        hi = np.zeros(a.shape[0], dtype=np.int64)
+        totals = np.zeros(a.shape[0], dtype=np.int64)
+        np.minimum.at(lo, rows, errors)
+        np.maximum.at(hi, rows, errors)
+        np.add.at(totals, rows, errors)
+        expected = totals / counts
+    else:
+        errors=np.abs(np.arange(a.shape[1],dtype=np.int64)[None,:]-y.astype(np.int64)[:,None])
+        lo=np.where(ties,errors,a.shape[1]).min(axis=1)
+        hi=np.where(ties,errors,0).max(axis=1)
+        expected=(errors*ties).sum(axis=1)/counts
     return dict(min_mae=float(lo.mean()),max_mae=float(hi.mean()),
                 uniform_expected_mae=float(expected.mean()),tie_fraction=float((counts>1).mean()))
 

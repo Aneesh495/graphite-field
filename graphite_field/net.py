@@ -21,6 +21,7 @@ BINS = 64
 PAD = BINS
 FIELDS = 14
 WINDOWS = 25
+LOCAL_HISTORY = 7
 FEATURES = 19
 WIDTH = 64
 MAX_CHECKPOINT = 12_000_000
@@ -60,17 +61,34 @@ class WindowDecoder(nn.Module):
         self.head = nn.Linear(WIDTH, FIELDS * BINS)
         self.end = nn.Linear(WIDTH, 1)
 
-    def forward(self, context, layer, tokens):
+    def _state(self, context, layer, tokens, offset=0):
         length = tokens.shape[1]
-        steps = torch.arange(length, device=tokens.device)
+        steps = torch.arange(offset, offset + length, device=tokens.device)
         features = self.previous(self.token(tokens).flatten(-2))
         features = features + self.step(steps) + self.material(context)[:, None] + self.layer(layer)[:, None]
         if self.local:
             earlier = steps[:, None] - steps[None, :]
-            attention = (earlier < 0) | (earlier > 7)
+            attention = (earlier < 0) | (earlier > LOCAL_HISTORY)
             state = self.causal(features, mask=attention)
         else:
             state = features + self.simple(features)
+        return state
+
+    def forward(self, context, layer, tokens):
+        state = self._state(context, layer, tokens)
+        return self.head(state).unflatten(-1, (FIELDS, BINS)), self.end(state).squeeze(-1)
+
+    def forward_last(self, context, layer, tokens):
+        """Inference-only final position; keep the original absolute position indices.
+
+        Each local causal layer can reach at most LOCAL_HISTORY earlier positions.
+        Stacking layers composes that radius; pointwise decoding needs one token.
+        Prefix positions outside that receptive field cannot change the final state.
+        """
+        length = tokens.shape[1]
+        span = 1 + LOCAL_HISTORY * len(self.causal.layers) if self.local else 1
+        offset = max(0, length - span)
+        state = self._state(context, layer, tokens[:, offset:], offset)[:, -1:]
         return self.head(state).unflatten(-1, (FIELDS, BINS)), self.end(state).squeeze(-1)
 
 
@@ -189,7 +207,7 @@ def infer_batch(decoder, context, layer, cap, random=None):
     result = [[] for _ in range(n)]
     ended = [False for _ in range(n)]
     for step in range(cap):
-        output, stop = decoder(context, layer, tokens)
+        output, stop = decoder.forward_last(context, layer, tokens)
         values = output[:, -1].argmax(dim=-1)
         for item in range(n):
             if stop[item, -1].item() > .40 and step >= (7 if layer[item] == 0 else 5):

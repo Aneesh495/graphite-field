@@ -75,3 +75,29 @@ class DecoderInferenceReceptiveFieldTests(unittest.TestCase):
                           f"last-position-ms={statistics.median(new):.3f}", flush=True)
         finally:
             torch.set_num_threads(previous_threads)
+
+    def test_final_logits_preserve_absolute_positions_and_causal_radius(self):
+        import torch
+        from graphite_field.net import COARSE, FEATURES, FIELDS, PAD, WINDOWS, WindowDecoder
+
+        threads = torch.get_num_threads()
+        torch.set_num_threads(1)
+        try:
+            with torch.inference_mode():
+                for seed in (112, 433, 725):
+                    for local in (False, True):
+                        torch.manual_seed(seed)
+                        model = WindowDecoder(local).eval()
+                        context = torch.randn(3, FEATURES + COARSE * COARSE)
+                        layer = torch.tensor([0, 1, 2])
+                        prefix = torch.randint(PAD + 1, (3, WINDOWS, FIELDS))
+                        prefix[:, 0] = PAD
+                        for length in range(1, WINDOWS + 1):
+                            full, end = model(context, layer, prefix[:, :length])
+                            actual, stop = model.forward_last(context, layer, prefix[:, :length])
+                            torch.testing.assert_close(actual, full[:, -1:], rtol=1e-5, atol=3e-6)
+                            torch.testing.assert_close(stop, end[:, -1:], rtol=1e-5, atol=3e-6)
+                            self.assertTrue(torch.equal(actual.argmax(-1), full[:, -1:].argmax(-1)))
+                            self.assertTrue(torch.equal(stop > .40, end[:, -1:] > .40))
+        finally:
+            torch.set_num_threads(threads)

@@ -110,17 +110,41 @@ def paired_scene_coordinate_audit(first, second, truth, active):
         raise ValueError("Exact audit supports 2..16 nonempty paired scenes")
 
     def tail(weights):
+        from bisect import bisect_left, bisect_right
+        from math import gcd
+
         observed = abs(sum(weights))
-        sums = {0: 1}
-        for weight in weights:
-            next_sums = {}
-            for value, count in sums.items():
-                for signed in (value + weight, value - weight):
-                    next_sums[signed] = next_sums.get(signed, 0) + count
-            sums = next_sums
-        extreme = sum(count for value, count in sums.items() if abs(value) >= observed)
-        return {"extreme": extreme, "assignments": 2**len(weights),
-                "tail_fraction": extreme / (2**len(weights))}
+        assignments = 2**len(weights)
+        if observed == 0:
+            return {"extreme": assignments, "assignments": assignments, "tail_fraction": 1.0}
+        scale = gcd(*weights)
+        # A small attainable integer lattice compresses well in the original
+        # sparse histogram. On wide lattices, enumerate only two half-cubes.
+        span = 2 * (sum(abs(w) for w in weights) // scale) + 1
+        if len(weights) <= 10 or span <= 2**((len(weights)+1)//2):
+            sums = {0: 1}
+            for weight in weights:
+                next_sums = {}
+                for value, count in sums.items():
+                    for signed in (value + weight, value - weight):
+                        next_sums[signed] = next_sums.get(signed, 0) + count
+                sums = next_sums
+            extreme = sum(count for value, count in sums.items() if abs(value) >= observed)
+        else:
+            def half_sums(part):
+                values = [0]
+                for weight in part:
+                    values = [value + sign * weight for value in values for sign in (-1, 1)]
+                return values
+            half = len(weights) // 2
+            right = sorted(half_sums(weights[half:]))
+            # observed > 0, so the two tails are disjoint. Bisect endpoints
+            # count duplicate half sums with their full assignment multiplicity.
+            extreme = sum(bisect_right(right, -observed - value) + len(right) -
+                          bisect_left(right, observed - value)
+                          for value in half_sums(weights[:half]))
+        return {"extreme": extreme, "assignments": assignments,
+                "tail_fraction": extreme / assignments}
 
     return {"scene_error_differences": totals, "active_tokens": len(deltas),
             "scene_swap": tail(totals),

@@ -203,3 +203,22 @@ class ContractTests(unittest.TestCase):
             self.assertNotIn("Traceback", result.stderr)
             self.assertEqual(json.loads(result.stdout)["error"]["code"], "ml_dependency")
             self.assertFalse(output.exists())
+
+    def test_svg_exports_single_point_marks_as_visible_dots(self):
+        import xml.etree.ElementTree as ET
+        drawing = reference_drawing(parse_prompt('one vase. Sign reads "A."'))
+        svg = ET.fromstring(export(drawing, Renderer(), "svg", 96, 88))
+        elements = {node.attrib["id"]: node for node in svg.iter() if "id" in node.attrib}
+        contour = [mark for mark in drawing.strokes if mark.layer == "contour"]
+        dots = [mark for mark in contour if len(set(mark.points)) == 1]
+        self.assertGreater(len(dots), 0)
+        for mark in dots:
+            node = elements[mark.id]
+            self.assertTrue(node.tag.endswith("}circle"))
+            self.assertAlmostEqual(float(node.attrib["cx"]), mark.points[0][0]*1000, places=3)
+            self.assertAlmostEqual(float(node.attrib["cy"]), mark.points[0][1]*1000, places=3)
+            self.assertAlmostEqual(float(node.attrib["r"]), mark.width*500, places=3)
+            self.assertAlmostEqual(float(node.attrib["fill-opacity"]), mark.pressure, places=4)
+        for mark in contour:
+            if mark not in dots:
+                self.assertTrue(elements[mark.id].tag.endswith("}polyline"))

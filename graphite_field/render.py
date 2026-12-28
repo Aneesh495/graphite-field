@@ -241,6 +241,14 @@ def svg_lines(drawing):
         for mark in drawing.strokes:
             if mark.layer != layer:
                 continue
+            # SVG polylines with only one vertex have no visible segment.
+            # Emit an explicit round dot for single-point centerlines.
+            if len(set(mark.points)) == 1:
+                x, y = mark.points[0]
+                lines.append(f'<circle id="{mark.id}" cx="{x * 1000:.4f}" cy="{y * 1000:.4f}" '
+                             f'r="{mark.width * 500:.3f}" fill="#2e2925" stroke="none" '
+                             f'fill-opacity="{mark.pressure:.4f}"/>')
+                continue
             coords = " ".join(f"{x * 1000:.4f},{y * 1000:.4f}" for x, y in mark.points)
             lines.append(f'<polyline id="{mark.id}" points="{coords}" stroke-width="{mark.width * 1000:.3f}" '
                          f'stroke-opacity="{mark.pressure:.4f}"/>')

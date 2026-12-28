@@ -2,20 +2,41 @@
 import numpy as np
 
 
+def _scaled_radial_mass(image):
+    """Return spectrum in normalized contrast units and the input scale."""
+    a = np.asarray(image, dtype=np.float64)
+    if a.ndim != 2 or not all(a.shape) or not np.all(np.isfinite(a)):
+        raise ValueError("expected a finite nonempty grayscale image")
+    ny, nx = a.shape
+    # Subtract a common anchor first to preserve even tiny representable
+    # contrasts around a large offset. If opposite extremes overflow the
+    # difference, scale the original values before centering instead.
+    with np.errstate(over="ignore"):
+        shifted = a - a.flat[0]
+    if np.isfinite(shifted).all():
+        scale = float(np.max(np.abs(shifted)))
+        normalized = shifted / scale if scale else shifted
+    else:
+        scale = float(np.max(np.abs(a)))
+        normalized = a / scale
+    power = abs(np.fft.fft2(normalized - normalized.mean(), norm="forward"))**2
+    ky, kx = np.fft.fftfreq(ny), np.fft.fftfreq(nx)
+    shells = np.floor(np.hypot(ky[:, None], kx[None, :])*max(ny, nx)+.5).astype(np.intp)
+    return np.bincount(shells.ravel(), weights=power.ravel()), scale
+
+
 def radial_power_mass(image):
     """Sum centered image spectral power over full radial shells.
 
     Frequency is cycles per pixel, bin spacing 1/max(height,width). Shell
     mass reconstructs variance, including rectangular Nyquist corners.
     """
-    a = np.asarray(image, dtype=np.float64)
-    if a.ndim != 2 or not all(a.shape) or not np.all(np.isfinite(a)):
-        raise ValueError("expected a finite nonempty grayscale image")
-    ny, nx = a.shape
-    power = abs(np.fft.fft2(a - a.mean(), norm="forward"))**2
-    ky, kx = np.fft.fftfreq(ny), np.fft.fftfreq(nx)
-    shells = np.floor(np.hypot(ky[:, None], kx[None, :])*max(ny, nx)+.5).astype(np.intp)
-    return np.bincount(shells.ravel(), weights=power.ravel())
+    mass, scale = _scaled_radial_mass(image)
+    with np.errstate(over="ignore", under="ignore"):
+        result = (np.sqrt(mass) * scale)**2
+    if not np.isfinite(result).all():
+        raise ValueError("radial power is not representable")
+    return result
 
 
 def texture_spectrum_tv(a, b):
@@ -27,7 +48,10 @@ def texture_spectrum_tv(a, b):
     """
     if np.shape(a) != np.shape(b):
         raise ValueError("texture comparison requires equal image shapes")
-    p, q = radial_power_mass(a), radial_power_mass(b)
+    # TV is dimensionless: normalize shell distributions before restoring
+    # physical contrast units, which may overflow or underflow.
+    p, _ = _scaled_radial_mass(a)
+    q, _ = _scaled_radial_mass(b)
     sp, sq = p.sum(), q.sum()
     if sp == 0 or sq == 0:
         return float(sp != sq)

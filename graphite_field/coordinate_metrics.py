@@ -112,3 +112,45 @@ def paired_scene_coordinate_audit(first, second, truth, active):
             "scene_swap": tail(totals),
             "independent_token_reference": tail(deltas) if len(deltas)<=20 else None,
             "scope": "conditional paired scene swaps; independent-scene exchangeability required"}
+
+
+def coordinate_baseline_balance(predicted, baseline, truth, active):
+    """Paired descriptive MAE contrasts with token and scene denominators.
+
+    A negative contrast favors the first prediction on the specified
+    denominator. Neither denominator establishes a training improvement or
+    selects a model. Pad values and empty scenes do not enter the contrast.
+    """
+    from fractions import Fraction
+
+    a, b, y, mask = map(np.asarray, (predicted, baseline, truth, active))
+    if (a.ndim != 4 or a.shape != b.shape or a.shape != y.shape or a.shape != mask.shape
+            or any(v.dtype.kind not in "iu" for v in (a, b, y))
+            or mask.dtype.kind != "b" or not mask.any()):
+        raise ValueError("Expected matched integer coordinate arrays and active mask")
+    counts, deltas = [], []
+    for index in range(a.shape[0]):
+        selected = mask[index]
+        n = int(selected.sum())
+        if not n:
+            continue
+        # Sum integer differences before converting to a float, preserving even
+        # adjacent integer coordinates above binary64's exact integer range.
+        delta = sum(abs(int(x) - int(t)) - abs(int(z) - int(t))
+                    for x, z, t in zip(a[index][selected], b[index][selected],
+                                       y[index][selected], strict=True))
+        counts.append(n)
+        deltas.append(delta)
+    pooled = Fraction(sum(deltas), sum(counts))
+    balanced = sum((Fraction(d, n) for d, n in zip(deltas, counts, strict=True)), Fraction()) / len(counts)
+    return {
+        "pooled_token_mae_delta": float(pooled),
+        "equal_scene_mae_delta": float(balanced),
+        "pooled_minus_equal_scene": float(pooled - balanced),
+        "strict_direction_reversal": pooled * balanced < 0,
+        "active_tokens": sum(counts),
+        "nonempty_scenes": len(counts),
+        "scene_token_counts": counts,
+        "scene_absolute_error_deltas": deltas,
+        "scope": "paired descriptive contrast against the frozen marginal baseline; negative favors model",
+    }

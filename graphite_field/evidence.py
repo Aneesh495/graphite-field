@@ -159,6 +159,15 @@ def lettering_result(drawing, expected, image, renderer):
     return {"expected": expected, "editable_strokes": len(letters), "changed_pixels": count}
 
 
+def _tonal_histogram(image):
+    """Exact 16 equal-width tone bins for the renderer's 8-bit grayscale."""
+    values = np.asarray(image)
+    if values.dtype != np.uint8:
+        raise ValueError("tonal histogram expects 8-bit grayscale")
+    # Shifting by four is floor(value / 16), matching [0, 256) bins.
+    return np.bincount(np.right_shift(values, 4).ravel(), minlength=16)
+
+
 def prompt_case(row, engine, renderer, blind_directory=None, index=0):
     start = time.monotonic_ns()
     learned = generate(row["prompt"], {"seed": row["seed"]}, engine)
@@ -177,7 +186,7 @@ def prompt_case(row, engine, renderer, blind_directory=None, index=0):
     cast_error = None if shadow is None else round(abs((shadow - row["shadow"] + 180) % 360 - 180), 5)
     first, second = image_pair(renderer, learned, control)
     grayscale = [np.asarray(image.convert("L")) for image in (first, second)]
-    histograms = [np.histogram(image, bins=16, range=(0, 256))[0] for image in grayscale]
+    histograms = [_tonal_histogram(image) for image in grayscale]
     texture_distance = texture_spectrum_tv(*grayscale)
     hist_distance = float(np.abs(histograms[0] - histograms[1]).sum() / (144 * 115 * 2))
     if blind_directory is not None and index % 10 == 0:

@@ -2,6 +2,12 @@
 
 Graphite Field is a local text-to-pencil studio. It turns short prompts into layered strokes that can be inspected, erased, replayed and redrawn inside a protected region. A CPU-trained planner and stroke model are available alongside a procedural reference engine.
 
+## Browser reference studio
+
+The Pages build runs the same original Python reference engine in a local WebAssembly worker (Pyodide), with no learned checkpoint, remote inference, or drawing upload. Generation, strokes, protected redraw, replay, undo and downloads use the native Python representation; history is limited to the open tab. Save editable JSON before closing. The browser runtime uses its bundled NumPy and Pillow versions; the native CLI remains the authoritative learned-engine and high-resolution workflow.
+
+Build locally with `python tools/build_pages.py`; serve `build/pages` using a static HTTP server. The build verifies fixed runtime SHA-256 digests and includes only the reference source, not corpora or checkpoints.
+
 ## Install and draw
 
 Use Python 3.12 on macOS or Linux. Download all published assets into one directory from the [preview release](https://github.com/Aneesh495/graphite-field/releases).

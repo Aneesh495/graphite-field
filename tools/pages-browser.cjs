@@ -36,6 +36,7 @@ const { join } = require("node:path");
     }, undefined, {timeout: 120000});
     await loaded();
     const firstImage = await page.locator("#canvas-image").getAttribute("src");
+    await page.getByText("Edit a stroke", {exact:true}).click();
     await page.locator("#stroke-pressure").fill("0.3");
     await page.locator("#apply-stroke").click();
     await page.waitForFunction(() => document.getElementById("status").textContent === "Stroke pressure updated");

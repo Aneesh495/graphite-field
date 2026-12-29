@@ -10,10 +10,11 @@ const state = {
 };
 
 async function api(path, body) {
+  if (globalThis.graphiteTransport) return graphiteTransport.api(path, body);
   const options = body === undefined ? {} : {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    body: typeof body === "string" ? body : JSON.stringify(body),
   };
   const response = await fetch(path, options);
   const value = await response.json();
@@ -61,8 +62,24 @@ function url(operation, params) {
   return `/api/snapshot/${state.snapshot.id}/${operation}?${new URLSearchParams(params)}`;
 }
 
+const imageRequests = new Map();
 function image(id, params) {
   const el = byId(id);
+  if (globalThis.graphiteTransport) {
+    const snapshot = state.snapshot.id;
+    const key = JSON.stringify([snapshot, params]);
+    if (imageRequests.get(id) === key) return;
+    imageRequests.set(id, key);
+    graphiteTransport.asset(snapshot, "image", params).then(blob => {
+      if (imageRequests.get(id) !== key) return;
+      const old = el.getAttribute("src");
+      el.src = URL.createObjectURL(blob);
+      if (old?.startsWith("blob:")) URL.revokeObjectURL(old);
+    }).catch(error => {
+      if (imageRequests.get(id) === key) { imageRequests.delete(id); status(error.message, true); }
+    });
+    return;
+  }
   const src = url("image", params);
   if (el.getAttribute("src") !== src) el.src = src;
 }
@@ -92,7 +109,7 @@ function refreshImage() {
   if (state.view === "print") {
     const w = Number(byId("print-size").value);
     image("print-image", { w: 960, h: 768 });
-    byId("download").href = url("export", {
+    if (!globalThis.graphiteTransport) byId("download").href = url("export", {
       format: byId("format").value, w, h: Math.round(w * .8), dpi: byId("dpi").value,
     });
   }
@@ -133,7 +150,7 @@ function hydrate(snapshot, resetControls = false) {
     new Option(`${labels[stroke.layer]} · ${stroke.id}`, stroke.id)));
   if (snapshot.strokes.some((stroke) => stroke.id === existing)) byId("stroke-select").value = existing;
   selectStroke();
-  try { localStorage.setItem("graphite-snapshot", snapshot.id); } catch { /* The editor also works without browser storage. */ }
+  try { if (!globalThis.graphiteTransport) localStorage.setItem("graphite-snapshot", snapshot.id); } catch { /* The editor also works without browser storage. */ }
   refreshImage();
 }
 
@@ -368,7 +385,7 @@ byId("import-file").addEventListener("change", () => {
   if (!file) return;
   work("Opening drawing…", async () => {
     if (file.size > 12000000) throw new Error("Drawing file exceeds the size limit.");
-    hydrate(await api("/api/import", JSON.parse(await file.text())), true);
+    hydrate(await api("/api/import", await file.text()), true);
     state.redo = [];
     clear();
     toggleView("canvas");
@@ -381,10 +398,14 @@ for (const id of ["canvas-image", "rough-image", "replay-image", "print-image"])
 }
 
 async function start() {
+  state.busy = true;
+  buttons();
   try {
     state.config = await api("/api/config");
+    state.busy = false;
+    buttons();
     let last;
-    try { last = localStorage.getItem("graphite-snapshot"); } catch { /* Optional local pointer. */ }
+    try { if (!globalThis.graphiteTransport) last = localStorage.getItem("graphite-snapshot"); } catch { /* Optional local pointer. */ }
     if (last && /^[a-f0-9]{64}$/.test(last)) {
       try {
         hydrate(await api(`/api/snapshot/${last}`), true);
@@ -394,8 +415,32 @@ async function start() {
     }
     await generate(true);
   } catch (error) {
+    state.busy = false;
+    buttons();
     status(error.message, true);
   }
+}
+
+if (globalThis.graphiteTransport) {
+  byId("download").href = "#";
+  byId("download").addEventListener("click", event => {
+    event.preventDefault();
+    if (!canEdit()) return;
+    work("Preparing download…", async () => {
+      const w = Number(byId("print-size").value);
+      const format = byId("format").value;
+      const blob = await graphiteTransport.asset(state.snapshot.id, "export", {
+        format, w, h: Math.round(w * .8), dpi: byId("dpi").value,
+      });
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = "graphite-field." + format;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(href), 30000);
+      status("Download ready");
+    });
+  });
 }
 
 start();

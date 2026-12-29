@@ -58,6 +58,32 @@ def texture_spectrum_tv(a, b):
     return float(np.clip(.5*np.abs(p/sp-q/sq).sum(), 0, 1))
 
 
+def _centered_unit(image):
+    """Center before scaling, retaining represented contrasts at high offsets."""
+    x = np.asarray(image)
+    if x.dtype.kind in "iu" and (np.any(x > 2**53) or
+            (x.dtype.kind == "i" and np.any(x < -(2**53)))):
+        # Subtract in exact integer arithmetic when binary64 conversion
+        # would merge adjacent values. Only convert the residuals.
+        residual = (x.astype(object) - int(x.flat[0])).astype(np.float64)
+    else:
+        x = x.astype(np.float64)
+        with np.errstate(over="ignore", invalid="ignore"):
+            residual = x - x.flat[0]
+        if not np.isfinite(residual).all():
+            # Opposite finite extremes can have an unrepresentable difference.
+            # Scale the original values in that case, then center.
+            scale = float(np.max(np.abs(x)))
+            residual = x / scale if scale else x
+    scale = float(np.max(np.abs(residual)))
+    if not scale:
+        return None
+    normalized = residual / scale
+    normalized = normalized - normalized.mean()
+    norm = np.linalg.norm(normalized)
+    return normalized / norm if norm else None
+
+
 def periodic_texture_registration(reference, candidate):
     """Compare centered texture correlation before/after a cyclic 2D shift.
 
@@ -72,17 +98,7 @@ def periodic_texture_registration(reference, candidate):
             or not np.isfinite(a).all() or not np.isfinite(b).all()):
         raise ValueError("expected equal finite nonempty real grayscale images")
 
-    def normalized(x):
-        x = x.astype(np.float64)
-        scale = np.max(np.abs(x))
-        if scale == 0 or np.all(x == x.flat[0]):
-            return None
-        x = x / scale
-        x = x - x.mean()
-        norm = np.linalg.norm(x)
-        return x/norm if norm else None
-
-    a,b = normalized(a),normalized(b)
+    a,b = _centered_unit(a), _centered_unit(b)
     if a is None or b is None:
         return None
     correlations = np.fft.ifft2(np.fft.fft2(a)*np.fft.fft2(b).conj()).real
@@ -117,13 +133,7 @@ def linear_texture_registration(reference, candidate, *, max_shift, min_overlap=
     minimum=max(3,int(np.ceil(min_overlap*a.size)))
     h,w=a.shape
     def unit(x):
-        x=x.astype(np.float64).ravel()
-        scale=np.max(np.abs(x))
-        if not scale or np.all(x==x[0]): return None
-        x=x/scale
-        x=x-x.mean()
-        norm=np.linalg.norm(x)
-        return x/norm if norm else None
+        return _centered_unit(x.ravel())
     records=[]
     for dy in range(-max_shift[0],max_shift[0]+1):
         for dx in range(-max_shift[1],max_shift[1]+1):

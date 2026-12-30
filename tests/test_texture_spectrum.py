@@ -48,3 +48,16 @@ class TextureSpectrumTests(unittest.TestCase):
         self.assertIn("texture_spectrum_tv",record)
         self.assertEqual(record["texture_spectrum_tv"],0.)
         self.assertEqual(aggregate([record],[elapsed])["mean_texture_spectrum_tv"],0.)
+
+    def test_integer_anchor_preserves_exact_high_offset_spectral_contrast(self):
+        y,x=np.mgrid[:8,:12]
+        fine=((x+y)%2).astype(np.int64)
+        coarse=((x//3)%2).astype(np.int64)
+        for dtype,offset in [(np.int64, 2**62), (np.int64, -(2**62)), (np.uint64, 2**64-3)]:
+            a=fine.astype(dtype)+np.array(offset,dtype=dtype)
+            b=coarse.astype(dtype)+np.array(offset,dtype=dtype)
+            constant=np.full(a.shape,offset,dtype=dtype)
+            np.testing.assert_allclose(radial_power_mass(a),radial_power_mass(fine),atol=1e-14,rtol=1e-14)
+            self.assertAlmostEqual(float(radial_power_mass(a).sum()),.25,places=12)
+            self.assertAlmostEqual(texture_spectrum_tv(a,b),texture_spectrum_tv(fine,coarse),places=12)
+            self.assertEqual(texture_spectrum_tv(a,constant),1.)

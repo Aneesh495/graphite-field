@@ -4,15 +4,23 @@ import numpy as np
 
 def _scaled_radial_mass(image):
     """Return spectrum in normalized contrast units and the input scale."""
-    a = np.asarray(image, dtype=np.float64)
+    raw = np.asarray(image)
+    a = np.asarray(raw, dtype=np.float64)
     if a.ndim != 2 or not all(a.shape) or not np.all(np.isfinite(a)):
         raise ValueError("expected a finite nonempty grayscale image")
     ny, nx = a.shape
     # Subtract a common anchor first to preserve even tiny representable
     # contrasts around a large offset. If opposite extremes overflow the
     # difference, scale the original values before centering instead.
-    with np.errstate(over="ignore"):
-        shifted = a - a.flat[0]
+    # Integral grayscale arrays may have adjacent levels beyond binary64's
+    # exact integer range. Anchor in exact integer arithmetic before conversion,
+    # just as the centered registration metric does; differences remain finite.
+    if raw.dtype.kind in "iu" and (np.any(raw > 2**53) or
+            (raw.dtype.kind == "i" and np.any(raw < -(2**53)))):
+        shifted = (raw.astype(object) - int(raw.flat[0])).astype(np.float64)
+    else:
+        with np.errstate(over="ignore"):
+            shifted = a - a.flat[0]
     if np.isfinite(shifted).all():
         scale = float(np.max(np.abs(shifted)))
         normalized = shifted / scale if scale else shifted

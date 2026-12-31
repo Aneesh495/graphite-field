@@ -1,4 +1,5 @@
 """Mass-conserving spatial-frequency diagnostic for grayscale image pairs."""
+import math
 import numpy as np
 
 
@@ -162,6 +163,59 @@ def linear_texture_registration(reference, candidate, *, max_shift, min_overlap=
             "minimum_paired_pixels":minimum}
 
 
+def _contrast_centered(image):
+    """Return centered normalized contrasts and their independent physical scale."""
+    raw = np.asarray(image)
+    base_scale = 1.0
+    large_integer = raw.dtype.kind in "iu" and (
+        np.any(raw > 2**53) or (raw.dtype.kind == "i" and np.any(raw < -(2**53))))
+    if large_integer:
+        delta = (raw.astype(object) - int(raw.flat[0])).astype(np.float64)
+    else:
+        arr = raw.astype(np.float64)
+        with np.errstate(over="ignore", invalid="ignore"):
+            delta = arr - arr.flat[0]
+        if not np.isfinite(delta).all():
+            base_scale = float(np.max(np.abs(arr)))
+            delta = arr / base_scale
+    scale = float(np.max(np.abs(delta)))
+    if scale == 0.0:
+        return np.zeros(raw.size, dtype=np.float64), 0.0
+    normalized = delta / scale
+    return (normalized - normalized.mean()).ravel(), scale * base_scale
+
+
+def _contrast_mean_difference(a, b):
+    """Average paired brightness differences without erasing large integer offsets."""
+    if a.dtype.kind in "iu" and b.dtype.kind in "iu" and (
+            np.any(a > 2**53) or np.any(b > 2**53) or
+            (a.dtype.kind == "i" and np.any(a < -(2**53))) or
+            (b.dtype.kind == "i" and np.any(b < -(2**53)))):
+        # Accumulate exact integer differences before converting the mean.
+        return sum(int(y) - int(x) for x, y in zip(a.flat, b.flat)) / a.size
+    x, y = a.astype(np.float64), b.astype(np.float64)
+    with np.errstate(over="ignore", invalid="ignore"):
+        delta = y - x
+    if np.isfinite(delta).all():
+        scale = float(np.max(np.abs(delta)))
+        return float(np.mean(delta / scale) * scale) if scale else 0.0
+    scale = max(float(np.max(np.abs(x))), float(np.max(np.abs(y))))
+    return float(np.mean(y / scale - x / scale) * scale)
+
+
+def _scale_contrast_ratio(value, numerator_scale, denominator_scale):
+    """Apply independent physical contrast scales without intermediate overflow."""
+    if value == 0.0 or numerator_scale == 0.0:
+        return 0.0
+    m1, e1 = math.frexp(value)
+    m2, e2 = math.frexp(numerator_scale)
+    m3, e3 = math.frexp(denominator_scale)
+    try:
+        return math.ldexp(m1 * m2 / m3, e1 + e2 - e3)
+    except OverflowError:
+        return math.copysign(math.inf, value)
+
+
 def texture_contrast_response(reference, candidate):
     """Fit signed contrast transfer, separating brightness bias and residual.
 
@@ -174,21 +228,21 @@ def texture_contrast_response(reference, candidate):
             or a.dtype.kind not in "fiu" or b.dtype.kind not in "fiu"
             or not np.isfinite(a).all() or not np.isfinite(b).all()):
         raise ValueError("expected equal finite nonempty real grayscale images")
-    a, b = a.astype(np.float64), b.astype(np.float64)
-    scale = max(float(np.max(np.abs(a))), float(np.max(np.abs(b)))) or 1.0
-    if not np.isfinite(scale):
-        raise ValueError("image magnitude is not representable")
-    a, b = a / scale, b / scale
-    bias = float((b.mean() - a.mean()) * scale)
-    x, y = (a - a.mean()).ravel(), (b - b.mean()).ravel()
-    norm = float(np.linalg.norm(x))
-    if not np.isfinite(bias):
+    bias = _contrast_mean_difference(a, b)
+    if not math.isfinite(bias):
         raise ValueError("brightness bias is not representable")
-    if norm == 0 or np.all(a == a.flat[0]):
+    x, sx = _contrast_centered(a)
+    y, sy = _contrast_centered(b)
+    x_energy = float(x @ x)
+    if sx == 0.0 or x_energy == 0.0:
         return {"mean_bias": bias, "contrast_gain": None, "unexplained_relative_rms": None}
-    unit = x / norm
-    gain = float(unit @ y / norm)
-    unexplained = float(np.linalg.norm(y - (unit @ y) * unit) / norm)
+    # A shared intensity scale can erase small reference contrast and make
+    # its squared norm underflow. Solve in separate normalized units, then
+    # restore the dimensionless physical ratio exactly once.
+    slope = float(x @ y) / x_energy
+    residual = float(np.linalg.norm(y - slope * x)) / math.sqrt(x_energy)
+    gain = _scale_contrast_ratio(slope, sy, sx)
+    unexplained = _scale_contrast_ratio(residual, sy, sx)
     if not np.isfinite([gain, unexplained]).all():
         raise ValueError("contrast response is not representable")
     return {"mean_bias": bias, "contrast_gain": gain, "unexplained_relative_rms": unexplained}
